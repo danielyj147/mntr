@@ -9,8 +9,8 @@ drivers, and System Integrity Protection stays on.
 
 ![A drive is plugged in, mntr mounts it read-write, files are copied, edited, moved to the drive's trash, and the drive is ejected](docs/demo.gif)
 
-<sub>Recorded with an NTFS disk image, which macOS handles exactly like a USB drive. Re-record it with
-`scripts/demo/record.sh`.</sub>
+<sub>Recorded with a test instance of mntr-daemon serving an NTFS disk image in place of a USB drive.
+Re-record it with `scripts/demo/record.sh`.</sub>
 
 ## Install
 
@@ -99,7 +99,8 @@ mntr refuses to write when writing could damage the drive, and says why in a not
 
 ## Speed
 
-Measured on one 4 TB USB 3 hard drive:
+Measured on one 4 TB USB 3 hard drive. The large-file and small-file figures come from development
+builds a few days before v0.1.0; the folder figure from v0.1.0 itself.
 
 - **Large files** copy at about 90 MB/s in both directions.
 - **Folders** list quickly right after plugging in, because mntr reads the drive's folder structure
