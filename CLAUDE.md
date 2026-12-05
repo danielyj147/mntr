@@ -1,0 +1,5 @@
+- be empirical
+- prove empirically
+- be ambitious
+- seperate features cleanly by containing them to seperate folders.
+- avoid commenting: make code simple and intuitive enough that developer immediately know what is going on.
