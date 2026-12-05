@@ -1,0 +1,8 @@
+[package]
+name = "mntr-census"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ntfs = { path = "../ntfs" }

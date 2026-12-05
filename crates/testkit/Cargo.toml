@@ -1,0 +1,10 @@
+[package]
+name = "mntr-testkit"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+mntr-nfs = { path = "../nfs" }
+ntfs = { path = "../ntfs" }
+mntr-fs = { path = "../fs" }
