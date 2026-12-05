@@ -1,0 +1,9 @@
+[package]
+name = "mntr-nfs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mntr-fs = { path = "../fs" }
+ntfs = { path = "../ntfs" }
