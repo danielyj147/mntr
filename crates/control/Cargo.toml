@@ -1,0 +1,18 @@
+[package]
+name = "mntr-control"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ntfs = { path = "../ntfs" }
+mntr-fs = { path = "../fs" }
+mntr-nfs = { path = "../nfs" }
+
+[[bin]]
+name = "mntr"
+path = "src/bin/mntr.rs"
+
+[[bin]]
+name = "mntr-daemon"
+path = "src/bin/mntr-daemon.rs"

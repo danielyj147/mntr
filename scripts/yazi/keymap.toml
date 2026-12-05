@@ -1,0 +1,4 @@
+[[mgr.prepend_keymap]]
+on   = "d"
+run  = "plugin mntr-trash"
+desc = "Move to trash (works on mntr volumes too)"
