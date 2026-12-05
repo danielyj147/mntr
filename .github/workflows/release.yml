@@ -1,0 +1,20 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin && rustup default stable
+      - run: cargo test --workspace --release --locked
+      - run: scripts/release/build.sh
+      - run: gh release create "$GITHUB_REF_NAME" --title "mntr $GITHUB_REF_NAME" --generate-notes target/package/mntr-macos.tar.gz target/package/mntr-macos.tar.gz.sha256 target/package/install.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
