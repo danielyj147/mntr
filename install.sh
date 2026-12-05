@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPOSITORY="${MNTR_REPOSITORY:-OWNER/mntr}"
+REPOSITORY="${MNTR_REPOSITORY:-danielyj147/mntr}"
 RELEASE_URL="${MNTR_RELEASE_URL:-https://github.com/$REPOSITORY/releases/latest/download/mntr-macos.tar.gz}"
 
 fail() { printf 'mntr install: %s\n' "$*" >&2; exit 1; }

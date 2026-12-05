@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -u
 cd "${0:A:h}/../.."
-T=$PWD/target/rwtool/release/mntr-testkit
+T=$PWD/target/dev/release/mntr-testkit
 id=$1; base=$2
 step() { print -- "--- $1"; }
 apple_mount() { diskutil mount readOnly $id >/dev/null 2>&1; diskutil info $id | sed -n 's/^ *Mount Point: *//p'; }
