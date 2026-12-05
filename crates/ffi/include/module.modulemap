@@ -1,0 +1,5 @@
+module Mntr {
+    header "mntr.h"
+    link "mntr_ffi"
+    export *
+}

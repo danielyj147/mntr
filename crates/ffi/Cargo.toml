@@ -1,0 +1,12 @@
+[package]
+name = "mntr-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+mntr-fs = { path = "../fs" }
+ntfs = { path = "../ntfs" }
