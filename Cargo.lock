@@ -4,14 +4,14 @@ version = 4
 
 [[package]]
 name = "mntr-census"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ntfs",
 ]
 
 [[package]]
 name = "mntr-control"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "mntr-fs",
  "mntr-nfs",
@@ -20,7 +20,7 @@ dependencies = [
 
 [[package]]
 name = "mntr-ffi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "mntr-fs",
  "ntfs",
@@ -28,14 +28,14 @@ dependencies = [
 
 [[package]]
 name = "mntr-fs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ntfs",
 ]
 
 [[package]]
 name = "mntr-nfs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "mntr-fs",
  "ntfs",
@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "mntr-testkit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "mntr-fs",
  "mntr-nfs",
@@ -52,4 +52,4 @@ dependencies = [
 
 [[package]]
 name = "ntfs"
-version = "0.1.0"
+version = "0.2.0"

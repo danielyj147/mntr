@@ -101,8 +101,8 @@ mntr refuses to write when writing could damage the drive, and says why in a not
 
 ## Speed
 
-Measured on one 4 TB USB 3 hard drive with the default write mode. The folder figure was measured
-with v0.1.0.
+Measured with v0.2.0 on one 4 TB USB 3 hard drive with the default write mode, apart from the folder
+figure, which was measured with v0.1.0.
 
 - **Large files** write at about 100 MB/s and read at about 130 MB/s, the speed of the drive itself.
 - **Small files:** 1,000 files of 4 KiB are written in 8 to 12 s, and a 2,000-file folder tree of
