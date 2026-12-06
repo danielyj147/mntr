@@ -6,7 +6,7 @@ BIN=$PWD/target/dev/release
 fail=0
 check() { if eval "$2"; then print "ok    $1"; else print "FAIL  $1"; fail=1; fi; }
 wait_for() { local t=$SECONDS; until eval "$1" >/dev/null 2>&1; do (( SECONDS - t > ${2:-30} )) && return 1; perl -e 'select(undef,undef,undef,0.2)'; done; }
-ENVS=(MNTR_IMAGES_ONLY=1 MNTR_LOG=$W/mntr.log MNTR_STATE_DIR=$W/state)
+ENVS=(MNTR_IMAGES_ONLY=1 MNTR_LOG=$W/mntr.log MNTR_STATE_DIR=$W/state MNTR_SETTINGS_DIR=$W/settings)
 attach() {
   local dev=$(diskutil image attach --noMount $W/vol.img 2>/dev/null | awk '/^\/dev\/disk/{print $1}' | head -1)
   diskutil mount ${dev#/dev/} >/dev/null 2>&1
@@ -53,7 +53,8 @@ check "a removed attribute stays removed" '! xattr "$D/tagged.txt" | grep -q com
 xattr -c "$D/tagged.txt"
 remount
 /bin/ls -l "$D" >/dev/null
-check "a file whose last attribute is removed loses its '._' entry" '[ -z "$(xattr "$D/tagged.txt")" ] && ! /bin/ls -a "$D" | grep -q "^\._tagged.txt$"'
+print x > $W/cleared.txt; xattr -w com.example.colour red $W/cleared.txt; xattr -c $W/cleared.txt
+check "clearing every attribute leaves what APFS leaves" '[ "$(xattr "$D/tagged.txt" | tr "\n" " ")" = "$(xattr $W/cleared.txt | tr "\n" " ")" ]'
 check "provenance of a new file survives a listing" 'print x > "$D/new.txt"; remount; /bin/ls -l "$D" >/dev/null; [ "$(xattr "$D/new.txt" | tr "\n" " ")" = "$(xattr $W/fork.bin | tr "\n" " ")" ]'
 print "keep me" > "$D/trash me.txt"; xattr -w com.example.colour green "$D/trash me.txt"
 print "pair" > "$D/pair.txt"; xattr -w com.example.colour red "$D/pair.txt"

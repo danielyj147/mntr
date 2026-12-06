@@ -99,20 +99,28 @@ mntr refuses to write when writing could damage the drive, and says why in a not
 
 ## Speed
 
-Measured on one 4 TB USB 3 hard drive. The large-file and small-file figures come from development
-builds a few days before v0.1.0; the folder figure from v0.1.0 itself.
+Measured on one 4 TB USB 3 hard drive with the default write mode. The folder figure comes from
+v0.1.0, the others from the build after it.
 
-- **Large files** copy at about 90 MB/s in both directions.
+- **Large files** write at about 100 MB/s and read at about 130 MB/s, the speed of the drive itself.
+- **Small files:** 1,000 files of 4 KiB are written in 8.5 to 11.6 s, and a 2,000-file folder tree of
+  369 MiB in 25 to 26 s.
 - **Folders** list quickly right after plugging in, because mntr reads the drive's folder structure
   in the background: the eight largest folders of that drive list in 2.4 s from cold, against 22 s before
   this work.
-- **Many small files are slow**, about a dozen per second, because each file is flushed to the disk
-  when it is closed. That is the safe default; an opt-in faster mode is planned.
 
 ## Safety
 
-- Writes are durable when an app asks for it: every close and `fsync` reaches the disk before it
-  returns.
+- Closing a file does not wait for the disk, as with APFS. mntr writes changes to the disk within about
+  a second, a few seconds while a hard drive is busy. For comparison, a new file on APFS reached the
+  disk 5 to 27 s after it was closed (measured on macOS 27.3 with a disk image, from the timing of
+  APFS's metadata writes). Ejecting, sleep and shutdown write everything first.
+- Unplugging the drive without ejecting, or a power cut, loses only changes from those last seconds,
+  and the volume stays consistent.
+- `fsync` does not wait for the disk either, unlike on APFS, because mntr cannot tell it apart from
+  closing a file. `sudo mntr writes strict` makes every close and `fsync` wait until the data is on
+  the disk, which databases and similar apps rely on. Small files become about ten times slower on a
+  hard drive. `sudo mntr writes standard` returns to the default.
 - The engine never trusts its own success: an integrity checker covers the structures it writes,
   and a test harness replays every possible crash point of each operation (including torn writes)
   against it.

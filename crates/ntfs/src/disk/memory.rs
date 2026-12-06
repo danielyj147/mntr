@@ -183,6 +183,36 @@ mod tests {
     }
 
     #[test]
+    fn frozen_batches_stay_readable_while_new_writes_wait_behind_them() {
+        let (device, disk) = disk();
+        disk.begin();
+        disk.write(0, &[1; 512]).unwrap();
+        disk.finish(false);
+        disk.freeze();
+        assert!(disk.is_flushing());
+        let mut seen = [0u8; 512];
+        disk.read(0, &mut seen).unwrap();
+        assert_eq!(seen, [1; 512]);
+        disk.begin();
+        disk.write_direct(2048, &[7; 512]).unwrap();
+        disk.write(0, &[2; 512]).unwrap();
+        disk.finish(false);
+        assert_eq!(raw(&device, 2048, 1), vec![0], "a direct write during a flush must wait for the next batch");
+        disk.read(0, &mut seen).unwrap();
+        assert_eq!(seen, [2; 512]);
+        assert_eq!(disk.write_frozen().unwrap(), 1);
+        assert_eq!(raw(&device, 0, 1), vec![1]);
+        assert_eq!(raw(&device, 2048, 1), vec![0]);
+        assert_eq!(disk.write_batch().unwrap(), 1);
+        assert_eq!(raw(&device, 0, 1), vec![2]);
+        assert_eq!(raw(&device, 2048, 1), vec![7]);
+        disk.begin();
+        disk.write_direct(2048, &[8; 512]).unwrap();
+        disk.finish(false);
+        assert_eq!(raw(&device, 2048, 1), vec![8], "without a flush in progress direct writes go straight to the device");
+    }
+
+    #[test]
     fn overlay_device_shadows_its_base() {
         let base = Arc::new(MemoryDevice::new(4096, 512));
         base.write_blocks(0, &[9; 512]).unwrap();

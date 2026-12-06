@@ -5,6 +5,7 @@ mod clone_metadata;
 mod compare_device;
 mod compare_times;
 mod compare_tree;
+mod concurrent_flush;
 mod device_rw;
 mod dot_clean;
 mod dotclean_mismatch;
@@ -13,12 +14,14 @@ mod frag_probe;
 mod fs_smoke;
 mod inject_fault;
 mod layout;
+mod levels;
 mod make_fragmented;
 mod make_hibernated;
 mod new_findings;
 mod paths;
 mod probe_streams;
 mod prove_ownership;
+mod readahead_race;
 mod reencode_index;
 mod scenario;
 mod seek_bench;
@@ -71,6 +74,9 @@ fn main() -> ExitCode {
         ["stream-survey", device, root, folder] => stream_survey::run(PathBuf::from(device), PathBuf::from(root), PathBuf::from(folder)),
         ["dotclean-mismatch", "reproduce", image, records @ ..] => dotclean_mismatch::reproduce(PathBuf::from(image), &records.iter().filter_map(|r| r.parse().ok()).collect::<Vec<u64>>()),
         ["dotclean-mismatch", device] => dotclean_mismatch::run(PathBuf::from(device)),
+        ["concurrent-flush", fixture, seconds] => concurrent_flush::run(PathBuf::from(fixture), seconds.parse().unwrap_or(30)),
+        ["readahead-race", fixture] => readahead_race::run(PathBuf::from(fixture)),
+        ["levels", fixture, files] => levels::run(PathBuf::from(fixture), files.parse().unwrap_or(100)),
         ["warm-budget", fixture] => warm_budget::run(PathBuf::from(fixture)),
         ["new-findings", device, baseline] => new_findings::run(PathBuf::from(device), PathBuf::from(baseline)),
         ["dot-clean", fixture, "plant", target] => dot_clean::plant(PathBuf::from(fixture), PathBuf::from(target)),

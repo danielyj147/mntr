@@ -44,6 +44,12 @@ pub struct Contents {
     pub resource_fork: Option<Vec<u8>>,
 }
 
+impl Contents {
+    pub fn is_empty(&self) -> bool {
+        self.finder_info.is_none() && self.attributes.is_empty() && self.resource_fork.is_none()
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Malformed;
 

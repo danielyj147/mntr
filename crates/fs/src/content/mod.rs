@@ -14,9 +14,11 @@ pub struct NewTimes {
 
 impl Filesystem {
     pub fn read(&self, id: ItemId, offset: u64, buf: &mut [u8]) -> FsResult<usize> {
-        let _reader = self.shared.read();
-        let volume = &self.shared.volume;
-        Ok(volume.read_data(&inode(volume, id)?, &[], offset, buf)?)
+        self.shared.readahead.read(id, offset, buf, |buf| {
+            let _reader = self.shared.read();
+            let volume = &self.shared.volume;
+            Ok(volume.read_data(&inode(volume, id)?, &[], offset, buf)?)
+        })
     }
 
     pub fn write(&self, id: ItemId, offset: u64, data: &[u8]) -> FsResult<()> {

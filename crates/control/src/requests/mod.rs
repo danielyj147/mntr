@@ -8,6 +8,7 @@ use std::time::Duration;
 use crate::config::Config;
 use crate::daemon::{Daemon, Job};
 use crate::power::Sleeper;
+use crate::writes::Writes;
 
 const MOUNT_DEADLINE: Duration = Duration::from_secs(180);
 
@@ -39,14 +40,16 @@ fn peer_uid(stream: &UnixStream) -> Option<u32> {
 }
 
 fn answer(daemon: &'static Daemon, mut stream: UnixStream) -> io::Result<()> {
-    let trusted = peer_uid(&stream).is_some_and(|uid| uid == 0 || uid == crate::owner::console_user().uid);
+    let peer = peer_uid(&stream);
+    let trusted = peer.is_some_and(|uid| uid == 0 || uid == crate::owner::console_user().uid);
+    let root = peer == Some(0);
     let mut reader = BufReader::new(stream.try_clone()?);
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line)? == 0 {
             return Ok(());
         }
-        let text = match respond(daemon, &line, trusted) {
+        let text = match respond(daemon, &line, trusted, root) {
             Ok(said) => format!("ok\n{said}\n"),
             Err(said) => format!("error\n{said}\n"),
         };
@@ -54,7 +57,7 @@ fn answer(daemon: &'static Daemon, mut stream: UnixStream) -> io::Result<()> {
     }
 }
 
-fn respond(daemon: &'static Daemon, line: &str, trusted: bool) -> Result<String, String> {
+fn respond(daemon: &'static Daemon, line: &str, trusted: bool, root: bool) -> Result<String, String> {
     if let Some(rest) = line.trim_end_matches('\n').strip_prefix("dot-clean\t") {
         if !trusted {
             return Err("only the logged-in user or root may change files with dot-clean".into());
@@ -66,6 +69,9 @@ fn respond(daemon: &'static Daemon, line: &str, trusted: bool) -> Result<String,
     match words[..] {
         ["flush", id] if is_device_id(id) => daemon.flush(id),
         ["access"] => Ok(daemon.access().word().to_string()),
+        ["writes"] => Ok(daemon.writes().describe()),
+        ["writes", _] if !root => Err("changing the write mode needs root: sudo mntr writes standard|strict".into()),
+        ["writes", word] => daemon.set_writes(Writes::parse(word).ok_or_else(|| format!("{word:?} is not a write mode; use standard or strict"))?),
         ["mount"] => daemon.ask(|reply| Job::TakeAll { reply: Some(reply), bounce: true }, MOUNT_DEADLINE),
         ["mount", id] if is_device_id(id) => daemon.ask(|reply| Job::Take { id: id.to_string(), reply: Some(reply), bounce: true }, MOUNT_DEADLINE),
         ["mount", other] => Err(format!("{other:?} is not a device identifier like disk4s2")),

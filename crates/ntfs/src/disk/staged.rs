@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, ThreadId};
+use std::time::Instant;
 
 use super::batch::{Batch, Image, Phase, Placed};
 use super::device::BlockDevice;
@@ -23,7 +24,23 @@ struct Operation {
 struct Staging {
     operation: Option<Operation>,
     batch: Batch,
-    direct_unflushed: bool,
+    flushing: Option<Batch>,
+    direct_unflushed_since: Option<Instant>,
+    flushing_after_direct: bool,
+    device_epoch: u64,
+}
+
+impl Staging {
+    fn has_staged(&self) -> bool {
+        self.batch.has_latest() || self.flushing.as_ref().is_some_and(Batch::has_latest)
+    }
+
+    fn staged_in(&self, start: u64, end: u64) -> Vec<(u64, Image)> {
+        let frozen = self.flushing.iter().flat_map(|frozen| frozen.latest_in(start, end));
+        let mut found: BTreeMap<u64, Image> = frozen.map(|(&at, image)| (at, image.clone())).collect();
+        found.extend(self.batch.latest_in(start, end).map(|(&at, image)| (at, image.clone())));
+        found.into_iter().collect()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -59,28 +76,35 @@ impl Disk {
     pub fn read(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
         let (start, end) = self.aligned_span(offset, buf.len());
         let aligned = start == offset && end == offset + buf.len() as u64;
-        let staging = self.staging();
-        let own = staging.operation.as_ref().filter(|op| op.owner == thread::current().id());
-        if aligned && own.is_none_or(|op| op.blocks.is_empty()) && !staging.batch.has_latest() {
-            drop(staging);
-            return self.device.read_blocks(offset, buf);
-        }
-        let mut span = vec![0u8; (end - start) as usize];
-        self.device.read_blocks(start, &mut span)?;
         let block = self.block_size() as usize;
-        for (&at, data) in staging.batch.latest_in(start, end) {
-            let from = (at - start) as usize;
-            span[from..from + block].copy_from_slice(data);
-        }
-        if let Some(op) = own {
-            for (&at, data) in op.blocks.range(start..end) {
+        loop {
+            let (epoch, staged, own) = {
+                let staging = self.staging();
+                let own: Vec<(u64, Image)> = staging
+                    .operation
+                    .as_ref()
+                    .filter(|op| op.owner == thread::current().id())
+                    .map(|op| op.blocks.range(start..end).map(|(&at, data)| (at, Image::from(&data[..]))).collect())
+                    .unwrap_or_default();
+                if aligned && own.is_empty() && !staging.has_staged() {
+                    drop(staging);
+                    return self.device.read_blocks(offset, buf);
+                }
+                (staging.device_epoch, staging.staged_in(start, end), own)
+            };
+            let mut span = vec![0u8; (end - start) as usize];
+            self.device.read_blocks(start, &mut span)?;
+            if self.staging().device_epoch != epoch {
+                continue;
+            }
+            for (at, data) in staged.iter().chain(own.iter()) {
                 let from = (at - start) as usize;
                 span[from..from + block].copy_from_slice(data);
             }
+            let skip = (offset - start) as usize;
+            buf.copy_from_slice(&span[skip..skip + buf.len()]);
+            return Ok(());
         }
-        let skip = (offset - start) as usize;
-        buf.copy_from_slice(&span[skip..skip + buf.len()]);
-        Ok(())
     }
 
     pub fn write(&self, offset: u64, buf: &[u8]) -> io::Result<()> {
@@ -108,11 +132,11 @@ impl Disk {
             let mut staging = self.staging();
             let in_batch = staging.batch.latest_in(start, end).next().is_some();
             let in_operation = staging.operation.as_ref().is_some_and(|op| op.blocks.range(start..end).next().is_some());
-            if in_batch || in_operation {
+            if in_batch || in_operation || staging.flushing.is_some() {
                 drop(staging);
                 return self.write(offset, buf);
             }
-            staging.direct_unflushed = true;
+            staging.direct_unflushed_since.get_or_insert_with(Instant::now);
         }
         if start == offset && end == offset + buf.len() as u64 {
             return self.device.write_blocks(offset, buf);
@@ -209,7 +233,8 @@ impl Disk {
 
     pub fn batch_state(&self) -> BatchState {
         let staging = self.staging();
-        BatchState { levels: staging.batch.levels(), bytes: staging.batch.bytes(), age_seconds: staging.batch.age_seconds() }
+        let direct_age = staging.direct_unflushed_since.map_or(0.0, |since| since.elapsed().as_secs_f64());
+        BatchState { levels: staging.batch.levels(), bytes: staging.batch.bytes(), age_seconds: staging.batch.age_seconds().max(direct_age) }
     }
 
     pub fn pending(&self) -> Vec<Phase> {
@@ -217,13 +242,40 @@ impl Disk {
     }
 
     pub fn write_batch(&self) -> io::Result<usize> {
-        let phases = self.pending();
-        if std::mem::take(&mut self.staging().direct_unflushed) {
+        let leftover = self.write_frozen()?;
+        self.freeze();
+        Ok(leftover + self.write_frozen()?)
+    }
+
+    pub fn freeze(&self) {
+        let mut staging = self.staging();
+        assert!(staging.operation.is_none(), "freezing during an operation");
+        if staging.flushing.is_some() {
+            return;
+        }
+        staging.flushing_after_direct = staging.direct_unflushed_since.take().is_some();
+        staging.flushing = Some(std::mem::take(&mut staging.batch));
+    }
+
+    pub fn write_frozen(&self) -> io::Result<usize> {
+        let (phases, after_direct) = {
+            let mut staging = self.staging();
+            let Some(frozen) = staging.flushing.as_ref() else { return Ok(0) };
+            let phases = frozen.phases();
+            staging.device_epoch += 1;
+            (phases, staging.flushing_after_direct)
+        };
+        if after_direct {
             self.device.flush()?;
+            self.staging().flushing_after_direct = false;
         }
         self.apply(&phases)?;
-        self.staging().batch = Batch::default();
+        self.staging().flushing = None;
         Ok(phases.len())
+    }
+
+    pub fn is_flushing(&self) -> bool {
+        self.staging().flushing.is_some()
     }
 
     pub fn apply(&self, phases: &[Phase]) -> io::Result<()> {
@@ -244,7 +296,8 @@ impl Disk {
         let mut at = start;
         while at < end {
             if !op.blocks.contains_key(&at) {
-                let fresh = match staging.batch.latest(at) {
+                let staged = staging.batch.latest(at).or_else(|| staging.flushing.as_ref().and_then(|frozen| frozen.latest(at)));
+                let fresh = match staged {
                     Some(image) => Box::from(&image[..]),
                     None => {
                         let mut fresh = vec![0u8; block as usize].into_boxed_slice();

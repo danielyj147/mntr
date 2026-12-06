@@ -12,6 +12,7 @@ pub use create::Kind;
 pub use duplicated::{Duplicated, duplicated_of};
 pub use metadata::Times;
 pub use names::{namespace_for, validate_name};
+pub(crate) use security::InheritedSecurity;
 pub use time::nt_now;
 
 use crate::Volume;

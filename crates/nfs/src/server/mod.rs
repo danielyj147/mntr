@@ -1,4 +1,4 @@
-use std::io::{self, Write};
+use std::io;
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -6,10 +6,14 @@ use std::thread;
 use std::time::Duration;
 
 use crate::nfs3::{self, Context};
+
+mod connection;
+
 use crate::replay::{Replies, Seen};
 use crate::rpc::{self, Outcome, Parsed};
 use crate::sequencer::Sequencer;
 use crate::{mountd, trace};
+use connection::Connection;
 
 const ACCEPT_POLL: Duration = Duration::from_millis(100);
 
@@ -84,34 +88,19 @@ impl Server {
         stream.set_nonblocking(false)?;
         stream.set_nodelay(true)?;
         self.connections.lock().unwrap_or_else(|p| p.into_inner()).push(stream.try_clone()?);
-        let writer = Arc::new(Mutex::new(stream.try_clone()?));
-        let (context, in_flight, replies) = (self.context.clone(), self.in_flight.clone(), self.replies.clone());
-        let connected = self.connected.clone();
-        let sequencer = self.sequencer.clone();
-        connected.fetch_add(1, Ordering::SeqCst);
-        thread::spawn(move || {
-            let mut reader = stream;
-            while let Ok(Some(record)) = rpc::read_record(&mut reader) {
-                in_flight.fetch_add(1, Ordering::SeqCst);
-                let ticket = sequencer.ticket(&record);
-                let (context, writer, in_flight, replies, sequencer) = (context.clone(), writer.clone(), in_flight.clone(), replies.clone(), sequencer.clone());
-                thread::spawn(move || {
-                    if let Some(ticket) = &ticket {
-                        sequencer.wait_for_turn(ticket);
-                    }
-                    let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer(&context, &replies, &record))).unwrap_or(None);
-                    if let Some(ticket) = ticket {
-                        sequencer.finish(ticket);
-                    }
-                    if let Some(reply) = answered {
-                        let mut writer = writer.lock().unwrap_or_else(|p| p.into_inner());
-                        let _ = rpc::write_record(&mut *writer, &reply).and_then(|_| writer.flush());
-                    }
-                    in_flight.fetch_sub(1, Ordering::SeqCst);
-                });
-            }
-            connected.fetch_sub(1, Ordering::SeqCst);
-        });
+        self.connected.fetch_add(1, Ordering::SeqCst);
+        let connection = Connection {
+            writer: Mutex::new(stream.try_clone()?),
+            reader: Mutex::new(stream),
+            context: self.context.clone(),
+            replies: self.replies.clone(),
+            sequencer: self.sequencer.clone(),
+            in_flight: self.in_flight.clone(),
+            connected: self.connected.clone(),
+            waiting: AtomicUsize::new(0),
+            closed: AtomicBool::new(false),
+        };
+        Arc::new(connection).add_worker();
         Ok(())
     }
 }
@@ -144,8 +133,9 @@ fn answer(context: &Context, replies: &Replies, record: &[u8]) -> Option<Vec<u8>
                 (mountd::PROGRAM, _) => Outcome::ProgramMismatch { low: mountd::VERSION, high: mountd::VERSION },
                 _ => Outcome::ProgramUnavailable,
             };
-            trace::finished(xid, procedure, started.elapsed().as_micros());
+            let micros = started.elapsed().as_micros();
             let reply = rpc::reply(xid, outcome);
+            trace::finished(xid, procedure, micros, &reply);
             if remembered {
                 replies.finish(xid, procedure, &reply);
             }

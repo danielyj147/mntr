@@ -12,7 +12,7 @@ use crate::requests;
 use crate::snapshot::{self, Entry, State};
 use crate::trash;
 
-const USAGE: &str = "usage: mntr status | mount [diskXsY] | eject <volume> | trash <paths...> | trash --list | trash --restore <name> | trash --empty | dot-clean [--recursive] <folder> | logs [-f] [lines] | access [--wait] | install [--no-wait] | uninstall | version";
+const USAGE: &str = "usage: mntr status | mount [diskXsY] | eject <volume> | trash <paths...> | trash --list | trash --restore <name> | trash --empty | dot-clean [--recursive] <folder> | logs [-f] [lines] | access [--wait] | writes [standard|strict] | install [--no-wait] | uninstall | version";
 const DOT_CLEAN_DEADLINE: Duration = Duration::from_secs(4 * 3600);
 
 pub fn run(arguments: &[String]) -> Result<(), String> {
@@ -34,6 +34,8 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
         ["dot-clean", "--recursive", folder] | ["dot-clean", folder, "--recursive"] => dot_clean(&config, folder, true),
         ["access"] => say(guide::report(&config)),
         ["access", "--wait"] => say(guide::wait_until_granted(&config)),
+        ["writes"] => say(requests::ask(&config, "writes")),
+        ["writes", mode] => say(requests::ask(&config, &format!("writes {mode}"))),
         ["version" | "--version" | "-V"] => {
             println!("mntr {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -104,6 +106,9 @@ fn status(config: &Config) -> Result<(), String> {
     println!("mntr-daemon: {}", if running { "running" } else { "not running" });
     if running && requests::ask(config, "access").is_ok_and(|word| Access::parse(word.trim()) == Access::Missing) {
         println!("{}", guide::hint());
+    }
+    if let Some(writes) = running.then(|| requests::ask(config, "writes").ok()).flatten() {
+        println!("{}", writes.trim());
     }
     let recorded = snapshot::read(&config.snapshot_path()).map_err(|e| e.to_string())?;
     let present = disks::claimed(config)?;

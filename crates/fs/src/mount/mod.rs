@@ -6,7 +6,8 @@ use ntfs::disk::BlockDevice;
 use ntfs::session::Session;
 
 use crate::errors::{FsError, FsResult};
-use crate::flush::Flusher;
+use crate::flush::{Durability, Flusher, Flushing};
+use crate::readahead::{PrefetchObserver, Prefetcher, Readahead};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -26,11 +27,14 @@ pub(crate) struct Shared {
     pub volume: Volume,
     gate: RwLock<()>,
     pub session: Option<Session>,
+    pub flushing: Flushing,
+    pub readahead: Readahead,
 }
 
 pub struct Filesystem {
     pub(crate) shared: Arc<Shared>,
     flusher: Option<Flusher>,
+    prefetcher: Option<Prefetcher>,
 }
 
 impl Filesystem {
@@ -57,9 +61,11 @@ impl Filesystem {
             },
         };
         volume.free_clusters_now()?;
-        let shared = Arc::new(Shared { volume, gate: RwLock::new(()), session });
+        volume.set_batch_limits(crate::flush::HARD_LIMITS);
+        let shared = Arc::new(Shared { volume, gate: RwLock::new(()), session, flushing: Flushing::default(), readahead: Readahead::default() });
         let flusher = shared.session.is_some().then(|| Flusher::start(shared.clone()));
-        Ok((Self { shared, flusher }, report))
+        let prefetcher = Some(Prefetcher::start(shared.clone()));
+        Ok((Self { shared, flusher, prefetcher }, report))
     }
 
     pub fn serial(&self) -> u64 {
@@ -71,12 +77,54 @@ impl Filesystem {
     }
 
     pub fn sync(&self) -> FsResult<()> {
-        let _writer = self.shared.write()?;
-        self.shared.volume.sync()?;
+        if self.shared.session.is_none() {
+            return Err(FsError::ReadOnly("volume is mounted read-only".into()));
+        }
+        let outcome = self.shared.volume.sync();
+        self.shared.flushing.record(&outcome);
+        outcome?;
         Ok(())
     }
 
+    pub fn set_durability(&self, durability: Durability) {
+        *self.shared.flushing.durability.lock().unwrap_or_else(|p| p.into_inner()) = durability;
+    }
+
+    pub fn durability(&self) -> Durability {
+        self.shared.flushing.durability()
+    }
+
+    pub fn commit(&self) -> FsResult<()> {
+        match self.durability() {
+            Durability::OnCommit => self.sync(),
+            Durability::Within(_) => self.shared.flushing.healthy(),
+        }
+    }
+
+    pub fn healthy(&self) -> FsResult<()> {
+        self.shared.flushing.healthy()
+    }
+
+    pub fn observe_syncs(&self, observer: ntfs::transaction::SyncObserver) {
+        self.shared.volume.observe_syncs(observer);
+    }
+
+    pub fn flush_failure(&self) -> Option<String> {
+        self.shared.flushing.failure()
+    }
+
+    pub fn observe_prefetch(&self, observer: PrefetchObserver) {
+        self.shared.readahead.observe(observer);
+    }
+
+    pub fn prefetch_hits(&self) -> u64 {
+        self.shared.readahead.hits()
+    }
+
     pub fn unmount(mut self) -> FsResult<()> {
+        if let Some(prefetcher) = self.prefetcher.take() {
+            prefetcher.stop();
+        }
         if let Some(flusher) = self.flusher.take() {
             flusher.stop();
         }
@@ -90,6 +138,9 @@ impl Filesystem {
 
 impl Drop for Filesystem {
     fn drop(&mut self) {
+        if let Some(prefetcher) = self.prefetcher.take() {
+            prefetcher.stop();
+        }
         if let Some(flusher) = self.flusher.take() {
             flusher.stop();
         }
@@ -105,10 +156,13 @@ impl Shared {
         if self.session.is_none() {
             return Err(FsError::ReadOnly("volume is mounted read-only".into()));
         }
-        Ok(self.gate.write().unwrap_or_else(|p| p.into_inner()))
+        let writer = self.gate.write().unwrap_or_else(|p| p.into_inner());
+        self.readahead.invalidate();
+        Ok(writer)
     }
 
     pub fn change<T>(&self, mut operation: impl FnMut(&Volume) -> ntfs::Result<T>) -> FsResult<T> {
+        crate::flush::throttle(&self.volume);
         let _writer = self.write()?;
         match self.volume.transaction(&mut operation) {
             Err(e) if self.volume.sync_would_free_space(&e) => {

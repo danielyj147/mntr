@@ -1,6 +1,10 @@
 use std::env;
 use std::path::PathBuf;
 
+use mntr_fs::Durability;
+
+use crate::writes::Writes;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
     Nfs,
@@ -20,6 +24,8 @@ pub struct Config {
     pub volumes_root: PathBuf,
     pub log_path: PathBuf,
     pub state_dir: PathBuf,
+    pub settings_dir: PathBuf,
+    pub durability: Durability,
 }
 
 impl Config {
@@ -36,6 +42,8 @@ impl Config {
             volumes_root: "/Volumes".into(),
             log_path: "/var/log/mntr.log".into(),
             state_dir: "/var/run/mntr".into(),
+            settings_dir: "/Library/Application Support/mntr".into(),
+            durability: Durability::OnCommit,
         }
     }
 
@@ -56,11 +64,17 @@ impl Config {
         config.probe_health = env::var("MNTR_PROBE_HEALTH").map_or(true, |v| v != "0");
         config.drills = env::var("MNTR_DRILLS").is_ok_and(|v| v == "1");
         config.desktop = env::var("MNTR_DESKTOP").map_or(!config.images_only, |v| v == "1");
-        for (variable, field) in [("MNTR_VOLUMES_ROOT", &mut config.volumes_root), ("MNTR_LOG", &mut config.log_path), ("MNTR_STATE_DIR", &mut config.state_dir)] {
+        for (variable, field) in
+            [("MNTR_VOLUMES_ROOT", &mut config.volumes_root), ("MNTR_LOG", &mut config.log_path), ("MNTR_STATE_DIR", &mut config.state_dir), ("MNTR_SETTINGS_DIR", &mut config.settings_dir)]
+        {
             if let Ok(value) = env::var(variable) {
                 *field = value.into();
             }
         }
+        config.durability = match env::var("MNTR_FLUSH_WITHIN_MS") {
+            Ok(_) => Durability::from_environment(),
+            Err(_) => Writes::load(&config.settings_dir).durability(),
+        };
         config
     }
 

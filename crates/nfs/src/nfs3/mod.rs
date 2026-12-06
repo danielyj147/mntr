@@ -97,6 +97,7 @@ impl Secret {
 impl Context {
     pub fn new(fs: Filesystem, owner: Credentials, secret: Secret) -> Self {
         let serial = fs.serial();
+        crate::trace::observe_flushes(&fs);
         let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64;
         Self {
             fs: Arc::new(fs),

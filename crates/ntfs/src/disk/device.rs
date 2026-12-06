@@ -25,6 +25,7 @@ pub struct FileDevice {
 const DKIOCGETBLOCKSIZE: u64 = 0x4004_6418;
 const DKIOCGETBLOCKCOUNT: u64 = 0x4008_6419;
 const DKIOCSYNCHRONIZECACHE: u64 = 0x2000_6416;
+const UNSUPPORTED_IOCTL: i32 = 25;
 
 unsafe extern "C" {
     fn ioctl(fd: i32, request: u64, ...) -> i32;
@@ -80,7 +81,13 @@ impl BlockDevice for FileDevice {
         if self.file.metadata()?.is_file() {
             return self.file.sync_all();
         }
-        let status = unsafe { ioctl(self.file.as_raw_fd(), DKIOCSYNCHRONIZECACHE, 0u64) };
-        if status == 0 { Ok(()) } else { self.file.sync_all() }
+        if unsafe { ioctl(self.file.as_raw_fd(), DKIOCSYNCHRONIZECACHE, 0u64) } == 0 {
+            return Ok(());
+        }
+        let failure = io::Error::last_os_error();
+        match failure.raw_os_error() {
+            Some(UNSUPPORTED_IOCTL) => self.file.sync_all(),
+            _ => Err(failure),
+        }
     }
 }

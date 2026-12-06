@@ -5,6 +5,7 @@ use crate::nfs3;
 use crate::rpc::{self, Parsed};
 
 const SETATTR: u32 = 2;
+const READ: u32 = 6;
 const WRITE: u32 = 7;
 const COMMIT: u32 = 21;
 
@@ -27,7 +28,7 @@ pub struct Ticket {
 
 fn ordered_handle(record: &[u8]) -> Option<Vec<u8>> {
     let Ok(Parsed::Call(mut call)) = rpc::parse_call(record) else { return None };
-    let ordered = call.program == nfs3::PROGRAM && call.version == nfs3::VERSION && matches!(call.procedure, SETATTR | WRITE | COMMIT);
+    let ordered = call.program == nfs3::PROGRAM && call.version == nfs3::VERSION && matches!(call.procedure, SETATTR | READ | WRITE | COMMIT);
     ordered.then(|| call.arguments.opaque(64).ok().map(<[u8]>::to_vec)).flatten()
 }
 
@@ -104,13 +105,16 @@ mod tests {
     }
 
     #[test]
-    fn leaves_reads_and_other_files_unordered() {
+    fn orders_reads_with_writes_of_the_same_file_but_leaves_other_calls_and_files_alone() {
         let sequencer = Sequencer::default();
-        let mut read = write_call(b"file", 0);
-        read[23] = 6;
-        assert!(sequencer.ticket(&read).is_none());
-        let first = sequencer.ticket(&write_call(b"a", 0)).unwrap();
-        let other = sequencer.ticket(&write_call(b"b", 0)).unwrap();
-        assert_eq!((first.number, other.number), (0, 0));
+        let call = |procedure: u32, handle: &[u8]| {
+            let mut record = write_call(handle, 0);
+            record[20..24].copy_from_slice(&procedure.to_be_bytes());
+            record
+        };
+        assert_eq!(sequencer.ticket(&call(WRITE, b"file")).unwrap().number, 0);
+        assert_eq!(sequencer.ticket(&call(READ, b"file")).unwrap().number, 1);
+        assert!(sequencer.ticket(&call(1, b"file")).is_none());
+        assert_eq!(sequencer.ticket(&call(READ, b"other")).unwrap().number, 0);
     }
 }

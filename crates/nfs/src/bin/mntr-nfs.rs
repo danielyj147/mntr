@@ -79,6 +79,7 @@ fn serve(device: &Path, port: &str, writable: bool) -> Result<(), Box<dyn std::e
         signal(SIGINT, on_signal);
         signal(SIGTERM, on_signal);
     }
+    fs.set_durability(mntr_fs::Durability::from_environment());
     let context = Context::new(fs, invoking_user(), Secret::random()?);
     let export = std::env::var("MNTR_NFS_EXPORT").unwrap_or_else(|_| "/".into());
     context.admission.open(&export);

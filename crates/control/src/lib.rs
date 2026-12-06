@@ -19,3 +19,4 @@ pub mod power;
 pub mod requests;
 pub mod snapshot;
 pub mod trash;
+pub mod writes;

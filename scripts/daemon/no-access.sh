@@ -6,7 +6,7 @@ BIN=$PWD/target/dev/release
 fail=0
 check() { if eval "$2"; then print "ok    $1"; else print "FAIL  $1"; fail=1; fi; }
 wait_for() { local t=$SECONDS; until eval "$1" >/dev/null 2>&1; do (( SECONDS - t > ${2:-30} )) && return 1; perl -e 'select(undef,undef,undef,0.2)'; done; }
-ENVS=(MNTR_IMAGES_ONLY=1 MNTR_LOG=$W/mntr.log MNTR_STATE_DIR=$W/state MNTR_ACCESS_FILE=$W/access MNTR_DESKTOP=0)
+ENVS=(MNTR_IMAGES_ONLY=1 MNTR_LOG=$W/mntr.log MNTR_STATE_DIR=$W/state MNTR_SETTINGS_DIR=$W/settings MNTR_ACCESS_FILE=$W/access MNTR_DESKTOP=0)
 cli() { env ${ENVS[@]} $BIN/mntr "$@"; }
 start_daemon() { sudo -n env ${ENVS[@]} $BIN/mntr-daemon >/dev/null 2>&1 & daemon=$!; wait_for "[ -S $W/state/control.sock ] && cli status" 10; }
 stop_daemon() { sudo -n pkill -TERM -f "^$BIN/mntr-daemon"; wait_for "! pgrep -f '^$BIN/mntr-daemon'" 30; }

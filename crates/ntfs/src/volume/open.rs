@@ -4,8 +4,9 @@ use crate::data::Stream;
 use crate::directory::{DirectoryEntry, Index, UpcaseTable};
 use crate::disk::{BlockDevice, BootSector, Disk};
 use crate::error::{Error, Result, corrupt};
+use crate::files::InheritedSecurity;
 use crate::mft::{AttributeType, FileRecord, FileReference, parse_attribute_list, well_known};
-use crate::transaction::{BatchLimits, Frees};
+use crate::transaction::{BatchLimits, Frees, SyncObserver};
 use crate::volume::inode::Inode;
 
 pub struct Volume {
@@ -14,11 +15,14 @@ pub struct Volume {
     mft: RwLock<Stream>,
     pub upcase: UpcaseTable,
     pub(crate) writer: Mutex<()>,
+    pub(crate) flush_turn: Mutex<()>,
     pub(crate) cluster_cursor: Mutex<u64>,
     pub(crate) frees: Mutex<Frees>,
     pub(crate) limits: Mutex<BatchLimits>,
     pub(crate) free_clusters: Mutex<crate::space::FreeClusters>,
     pub(crate) largest_free_hint: Mutex<Option<u64>>,
+    pub(crate) sync_observer: Mutex<Option<SyncObserver>>,
+    pub(crate) inherited_security: Mutex<InheritedSecurity>,
 }
 
 const I30: [u16; 4] = ['$' as u16, 'I' as u16, '3' as u16, '0' as u16];
@@ -39,11 +43,14 @@ impl Volume {
             mft: RwLock::new(mft),
             upcase: UpcaseTable::identity(),
             writer: Mutex::new(()),
+            flush_turn: Mutex::new(()),
             cluster_cursor: Mutex::new(0),
             frees: Mutex::default(),
             limits: Mutex::default(),
             free_clusters: Mutex::default(),
             largest_free_hint: Mutex::default(),
+            sync_observer: Mutex::default(),
+            inherited_security: Mutex::default(),
         };
         let upcase = volume.inode(well_known::UPCASE)?;
         let table = volume.read_stream(&upcase, AttributeType::DATA, &[])?;

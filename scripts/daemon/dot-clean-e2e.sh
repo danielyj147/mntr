@@ -8,7 +8,7 @@ fail=0
 real_dotfiles() { for f in "$1"/._*(N); do [ $(stat -f %i "$f") -lt 4611686018427387904 ] && print -n "${f:t} "; done; }
 check() { if eval "$2"; then print "ok    $1"; else print "FAIL  $1"; fail=1; fi; }
 wait_for() { local t=$SECONDS; until eval "$1" >/dev/null 2>&1; do (( SECONDS - t > ${2:-30} )) && return 1; perl -e 'select(undef,undef,undef,0.2)'; done; }
-ENVS=(MNTR_IMAGES_ONLY=1 MNTR_LOG=$W/mntr.log MNTR_STATE_DIR=$W/state)
+ENVS=(MNTR_IMAGES_ONLY=1 MNTR_LOG=$W/mntr.log MNTR_STATE_DIR=$W/state MNTR_SETTINGS_DIR=$W/settings)
 sudo -n pkill -f "^$BIN/mntr-daemon" 2>/dev/null
 for leftover in $(hdiutil info | awk -v dir="$W" '/image-path/ {path=$0} /^\/dev\/disk[0-9]+\t/ {if (index(path, dir)) print $1}' | sort -u); do hdiutil detach $leftover -force >/dev/null 2>&1; done
 sudo -n rm -rf $W; mkdir -p $W

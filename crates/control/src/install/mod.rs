@@ -150,7 +150,7 @@ pub fn uninstall(config: &Config) -> Result<Vec<String>, String> {
     let served = exports::read_records(&config.exports_path());
     let mut said = vec![stop_daemon()?.unwrap_or_else(|| format!("{LABEL} was not running"))];
     said.extend(unmount_leftovers(served));
-    let mut removed: Vec<PathBuf> = vec![PLIST.into(), COMMAND.into(), LIBEXEC.into(), config.state_dir.clone(), config.log_path.clone(), ERRORS.into()];
+    let mut removed: Vec<PathBuf> = vec![PLIST.into(), COMMAND.into(), LIBEXEC.into(), config.state_dir.clone(), config.settings_dir.clone(), config.log_path.clone(), ERRORS.into()];
     removed.extend((1..=logs::KEPT_FILES).map(|g| logs::rotated(&config.log_path, g)));
     for path in removed {
         let outcome = if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };

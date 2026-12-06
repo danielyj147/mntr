@@ -4,6 +4,16 @@ mod limits;
 pub use frees::{DeferredFree, Frees};
 pub use limits::BatchLimits;
 
+pub type SyncObserver = Box<dyn Fn(usize, Duration, SyncReason) + Send + Sync>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncReason {
+    Requested,
+    BatchFull,
+}
+
+use std::time::{Duration, Instant};
+
 use crate::Volume;
 use crate::data::Stream;
 use crate::disk::Phase;
@@ -17,14 +27,35 @@ impl Volume {
         let state = self.disk.batch_state();
         let limits = *self.limits.lock().unwrap_or_else(|p| p.into_inner());
         if state.levels >= limits.levels || state.bytes >= limits.bytes || state.age_seconds >= limits.age_seconds {
-            self.sync_locked()?;
+            self.sync_locked(SyncReason::BatchFull)?;
         }
         Ok(value)
     }
 
+    pub fn wait_for_running_flush(&self) {
+        if self.disk.is_flushing() {
+            drop(self.flush_turn.lock().unwrap_or_else(|p| p.into_inner()));
+        }
+    }
+
     pub fn sync(&self) -> Result<usize> {
-        let _writer = self.writer.lock().unwrap_or_else(|p| p.into_inner());
-        self.sync_locked()
+        let started = Instant::now();
+        self.wait_for_running_flush();
+        let writer = self.writer.lock().unwrap_or_else(|p| p.into_inner());
+        let turn = self.flush_turn.lock().unwrap_or_else(|p| p.into_inner());
+        let leftover = self.disk.write_frozen()?;
+        self.release_deferred()?;
+        self.disk.freeze();
+        self.reload_mft()?;
+        drop(writer);
+        let levels = leftover + self.disk.write_frozen()?;
+        drop(turn);
+        self.observe(levels, started, SyncReason::Requested);
+        Ok(levels)
+    }
+
+    pub fn observe_syncs(&self, observer: SyncObserver) {
+        *self.sync_observer.lock().unwrap_or_else(|p| p.into_inner()) = Some(observer);
     }
 
     pub fn prepare_sync(&self) -> Result<Vec<Phase>> {
@@ -45,11 +76,21 @@ impl Volume {
         self.frees.lock().unwrap_or_else(|p| p.into_inner()).pending()
     }
 
-    fn sync_locked(&self) -> Result<usize> {
+    fn sync_locked(&self, reason: SyncReason) -> Result<usize> {
+        let started = Instant::now();
+        let _turn = self.flush_turn.lock().unwrap_or_else(|p| p.into_inner());
+        let leftover = self.disk.write_frozen()?;
         self.release_deferred()?;
-        let levels = self.disk.write_batch()?;
+        let levels = leftover + self.disk.write_batch()?;
         self.reload_mft()?;
+        self.observe(levels, started, reason);
         Ok(levels)
+    }
+
+    fn observe(&self, levels: usize, started: Instant, reason: SyncReason) {
+        if let Some(observe) = self.sync_observer.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            observe(levels, started.elapsed(), reason);
+        }
     }
 
     fn release_deferred(&self) -> Result<()> {

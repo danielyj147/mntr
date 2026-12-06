@@ -2,7 +2,7 @@
 set -eu
 cd "${0:A:h}/../.."
 export DEMO=$PWD/target/demo BIN=$PWD/target/dev/release
-ENVS=(MNTR_IMAGES_ONLY=1 MNTR_LOG=$DEMO/mntr.log MNTR_STATE_DIR=$DEMO/state MNTR_DESKTOP=0 MNTR_ACCESS_FILE=$DEMO/access)
+ENVS=(MNTR_IMAGES_ONLY=1 MNTR_LOG=$DEMO/mntr.log MNTR_STATE_DIR=$DEMO/state MNTR_SETTINGS_DIR=$DEMO/settings MNTR_DESKTOP=0 MNTR_ACCESS_FILE=$DEMO/access)
 sudo -n pkill -f "^$BIN/mntr-daemon" 2>/dev/null || true
 sudo -n rm -rf $DEMO
 mkdir -p $DEMO/files/Holiday

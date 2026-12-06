@@ -7,7 +7,7 @@ SRC=$PWD/target/srcinstall/release
 fail=0
 check() { if eval "$2"; then print "ok    $1"; else print "FAIL  $1"; fail=1; fi; }
 wait_for() { local t=$SECONDS; until eval "$1" >/dev/null 2>&1; do (( SECONDS - t > ${2:-30} )) && return 1; perl -e 'select(undef,undef,undef,0.2)'; done; }
-ENVS=(MNTR_IMAGES_ONLY=1 MNTR_LOG=$W/mntr.log MNTR_STATE_DIR=$W/state)
+ENVS=(MNTR_IMAGES_ONLY=1 MNTR_LOG=$W/mntr.log MNTR_STATE_DIR=$W/state MNTR_SETTINGS_DIR=$W/settings)
 cli() { env ${ENVS[@]} $BIN/mntr "$@"; }
 nfs_pop() { mount | grep -q "^127.0.0.1:/mntr-.* on /Volumes/POP (nfs"; }
 identity=$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development|"Developer ID Application/ {print $2; exit}')
@@ -25,7 +25,7 @@ check "a test mntr-daemon serves an image" 'wait_for nfs_pop 40'
 sudo -n pkill -KILL -f "^$BIN/mntr-daemon"
 wait_for "! pgrep -f '^$BIN/mntr-daemon'" 10
 check "killing it leaves its mount behind" 'nfs_pop'
-said=$(sudo -n env MNTR_STATE_DIR=$W/state $SRC/mntr install --no-wait 2>&1)
+said=$(sudo -n env MNTR_STATE_DIR=$W/state MNTR_SETTINGS_DIR=$W/settings $SRC/mntr install --no-wait 2>&1)
 check "install unmounts the mount recorded in its state folder" 'print -r -- "$said" | grep -q "^unmounted /Volumes/POP, which mntr-daemon left behind" && ! nfs_pop'
 check "the installed daemon is running" 'wait_for "mntr status | grep -q \"mntr-daemon: running\"" 20'
 hdiutil detach $dev -force >/dev/null 2>&1

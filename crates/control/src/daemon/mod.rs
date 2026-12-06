@@ -17,6 +17,7 @@ use crate::owner;
 use crate::policy::{self, Plan};
 use crate::power::Sleeper;
 use crate::snapshot::{self, Entry, State};
+use crate::writes::Writes;
 
 const SLEEP_DEADLINE: Duration = Duration::from_secs(20);
 const SETTLE_AFTER_REFUSAL: Duration = Duration::from_millis(1500);
@@ -67,7 +68,7 @@ impl Daemon {
     pub fn start(config: Config) -> &'static Daemon {
         let (sender, receiver) = mpsc::channel();
         let log = Log::new(&config.log_path, LIMIT_BYTES, KEPT_FILES);
-        let exports = Exports::new(config.exports_path());
+        let exports = Exports::new(config.exports_path(), config.durability);
         let daemon: &'static Daemon = Box::leak(Box::new(Daemon {
             config,
             log,
@@ -221,6 +222,22 @@ impl Daemon {
         let message = format!("{id} ({label}) is already mounted {} by mntr", state.word());
         self.log.write(&message);
         message
+    }
+
+    pub fn writes(&self) -> Writes {
+        Writes::of(self.exports.durability())
+    }
+
+    pub fn set_writes(&self, writes: Writes) -> Result<String, String> {
+        writes.save(&self.config.settings_dir).map_err(|e| format!("could not save the setting in {}: {e}", self.config.settings_dir.display()))?;
+        self.exports.set_durability(writes.durability());
+        self.log.write(&format!("write mode set to {}", writes.word()));
+        if writes == Writes::Strict {
+            for problem in self.exports.sync_all() {
+                self.log.write(&problem);
+            }
+        }
+        Ok(writes.describe())
     }
 
     pub fn flush(&self, id: &str) -> Result<String, String> {
@@ -467,8 +484,10 @@ impl Daemon {
 
     fn watch_exports(&self) {
         let mut missing_since: BTreeMap<String, Instant> = BTreeMap::new();
+        let mut failing: BTreeMap<String, String> = BTreeMap::new();
         loop {
             std::thread::sleep(EXPORT_WATCH);
+            self.report_flush_failures(&mut failing);
             let records = self.exports.records();
             missing_since.retain(|id, _| records.iter().any(|r| &r.id == id));
             for record in records {
@@ -487,6 +506,25 @@ impl Daemon {
                     missing_since.remove(&id);
                     self.submit(Job::Released { id, trigger: "unmounted and disconnected for 4 s" });
                 }
+            }
+        }
+    }
+
+    fn report_flush_failures(&self, failing: &mut BTreeMap<String, String>) {
+        let now = self.exports.flush_failures();
+        failing.retain(|id, _| now.iter().any(|(live, _)| live == id));
+        for (id, failure) in now {
+            match (failure, failing.contains_key(&id)) {
+                (Some(problem), _) if failing.get(&id) != Some(&problem) => {
+                    self.log.write(&format!("{id} background write to the disk failed: {problem}; writes to this volume are refused until a flush succeeds"));
+                    self.tell(&id, &format!("Writing to the disk failed: {problem}. New writes are refused; eject the drive and check it."));
+                    failing.insert(id, problem);
+                }
+                (None, true) => {
+                    self.log.write(&format!("{id} background writes to the disk succeed again"));
+                    failing.remove(&id);
+                }
+                _ => {}
             }
         }
     }

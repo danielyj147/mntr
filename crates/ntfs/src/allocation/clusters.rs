@@ -1,5 +1,6 @@
 use crate::Volume;
 use crate::allocation::BitmapFile;
+use crate::allocation::runs::FreeRuns;
 use crate::error::{Error, Result};
 use crate::mft::{AttributeType, well_known};
 use crate::transaction::DeferredFree;
@@ -34,19 +35,18 @@ impl Volume {
             .collect();
         let mut found = Vec::new();
         let mut remaining = count;
-        let mut largest_seen = 0;
         for pass in passes.iter().filter(|p| p.from < p.to) {
             if remaining == 0 {
                 break;
             }
-            self.collect_free(pass, &mut remaining, &mut found, &mut largest_seen)?;
+            self.collect_free(pass, &mut remaining, &mut found)?;
         }
         if remaining > 0 {
             self.take_largest_first(&zone, &mut remaining, &mut found)?;
         }
         if remaining > 0 {
             let inside = Pass { from: zone.start, to: zone.end, avoid: None, shortest: 1, contiguous_at: None };
-            self.collect_free(&inside, &mut remaining, &mut found, &mut largest_seen)?;
+            self.collect_free(&inside, &mut remaining, &mut found)?;
         }
         self.claim(count, remaining, found, true)
     }
@@ -79,10 +79,9 @@ impl Volume {
         let any = |from, to| Pass { from, to, avoid: None, shortest: 1, contiguous_at: None };
         let mut found = Vec::new();
         let mut remaining = count;
-        let mut largest_seen = 0;
         for pass in [any(near.max(zone.start), zone.end), any(zone.end, total), any(0, zone.start)] {
             if remaining > 0 && pass.from < pass.to {
-                self.collect_free(&pass, &mut remaining, &mut found, &mut largest_seen)?;
+                self.collect_free(&pass, &mut remaining, &mut found)?;
             }
         }
         self.claim(count, remaining, found, false)
@@ -128,21 +127,18 @@ impl Volume {
         *self.largest_free_hint.lock().unwrap_or_else(|p| p.into_inner()) = None;
     }
 
-    fn collect_free(&self, pass: &Pass, remaining: &mut u64, found: &mut Vec<ClusterExtent>, largest_seen: &mut u64) -> Result<()> {
+    fn collect_free(&self, pass: &Pass, remaining: &mut u64, found: &mut Vec<ClusterExtent>) -> Result<()> {
         let Some(near) = pass.contiguous_at else {
-            return self.collect_pieces(pass, remaining, found, largest_seen);
+            return self.collect_pieces(pass, remaining, found);
         };
-        let mut piece = None;
-        self.scan_free(pass.from, pass.to, |extent| {
-            piece = Some(extent);
-            false
-        })?;
-        let pieces = match (&pass.avoid, piece) {
-            (_, None) => Vec::new(),
-            (Some(zone), Some(extent)) => outside(extent, zone),
-            (None, Some(extent)) => vec![extent],
-        };
-        if let Some(adjacent) = pieces.into_iter().find(|p| p.lcn == near) {
+        let mut first = None;
+        if let Some(range) = pass.ranges().first() {
+            self.scan_free_runs(range.start, range.end, *remaining, |extent| {
+                first = Some(extent);
+                false
+            })?;
+        }
+        if let Some(adjacent) = first.filter(|extent| extent.lcn == near) {
             let take = adjacent.length.min(*remaining);
             found.push(ClusterExtent { lcn: adjacent.lcn, length: take });
             *remaining -= take;
@@ -150,22 +146,14 @@ impl Volume {
         Ok(())
     }
 
-    fn collect_pieces(&self, pass: &Pass, remaining: &mut u64, found: &mut Vec<ClusterExtent>, largest_seen: &mut u64) -> Result<()> {
-        self.scan_free(pass.from, pass.to, |extent| {
-            let mut pieces = vec![extent];
-            if let Some(zone) = &pass.avoid {
-                pieces = outside(extent, zone);
+    fn collect_pieces(&self, pass: &Pass, remaining: &mut u64, found: &mut Vec<ClusterExtent>) -> Result<()> {
+        for range in pass.ranges() {
+            if *remaining == 0 {
+                break;
             }
-            for piece in pieces {
-                if *remaining == 0 {
-                    break;
-                }
-                if claimed(found, piece) {
-                    continue;
-                }
-                *largest_seen = (*largest_seen).max(piece.length);
-                if piece.length < pass.shortest {
-                    continue;
+            self.scan_free_runs(range.start, range.end, (*remaining).max(pass.shortest), |piece| {
+                if piece.length < pass.shortest || claimed(found, piece) {
+                    return true;
                 }
                 let take = piece.length.min(*remaining);
                 match found.last_mut() {
@@ -173,49 +161,32 @@ impl Volume {
                     _ => found.push(ClusterExtent { lcn: piece.lcn, length: take }),
                 }
                 *remaining -= take;
-            }
-            *remaining > 0
-        })
+                *remaining > 0
+            })?;
+        }
+        Ok(())
     }
 
-    fn scan_free(&self, from: u64, to: u64, mut visit: impl FnMut(ClusterExtent) -> bool) -> Result<()> {
+    fn scan_free(&self, from: u64, to: u64, visit: impl FnMut(ClusterExtent) -> bool) -> Result<()> {
+        self.scan_free_runs(from, to, u64::MAX, visit)
+    }
+
+    fn scan_free_runs(&self, from: u64, to: u64, enough: u64, mut visit: impl FnMut(ClusterExtent) -> bool) -> Result<()> {
         let bitmap = BitmapFile::new(self, well_known::BITMAP, AttributeType::DATA, &[]);
         let mut chunk = vec![0u8; SCAN_CHUNK_BYTES];
-        let mut run_start: Option<u64> = None;
+        let mut runs = FreeRuns::new(from, to, enough);
         let mut byte_index = from / 8;
         while byte_index * 8 < to {
             let read = bitmap.read(byte_index, &mut chunk)?;
             if read == 0 {
                 break;
             }
-            for (i, &byte) in chunk[..read].iter().enumerate() {
-                let base = (byte_index + i as u64) * 8;
-                if byte == 0xFF && run_start.is_none() {
-                    continue;
-                }
-                for bit in 0..8u64 {
-                    let cluster = base + bit;
-                    if cluster < from || cluster >= to {
-                        continue;
-                    }
-                    let used = byte & (1 << bit) != 0;
-                    match (used, run_start) {
-                        (false, None) => run_start = Some(cluster),
-                        (true, Some(start)) => {
-                            run_start = None;
-                            if !visit(ClusterExtent { lcn: start, length: cluster - start }) {
-                                return Ok(());
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+            if !runs.feed(byte_index, &chunk[..read], &mut visit) {
+                return Ok(());
             }
             byte_index += read as u64;
         }
-        if let Some(start) = run_start {
-            visit(ClusterExtent { lcn: start, length: to.min(byte_index * 8) - start });
-        }
+        runs.finish(byte_index * 8, &mut visit);
         Ok(())
     }
 }
@@ -226,6 +197,15 @@ struct Pass {
     avoid: Option<std::ops::Range<u64>>,
     shortest: u64,
     contiguous_at: Option<u64>,
+}
+
+impl Pass {
+    fn ranges(&self) -> Vec<std::ops::Range<u64>> {
+        match &self.avoid {
+            None => std::iter::once(self.from..self.to).collect(),
+            Some(zone) => [self.from..self.to.min(zone.start), self.from.max(zone.end)..self.to].into_iter().filter(|r| r.start < r.end).collect(),
+        }
+    }
 }
 
 fn claimed(found: &[ClusterExtent], piece: ClusterExtent) -> bool {

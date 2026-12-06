@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
-use mntr_fs::{Filesystem, Mode};
+use mntr_fs::{Durability, Filesystem, Mode};
 use mntr_nfs::nfs3::{Context, Secret};
 use mntr_nfs::rpc::Credentials;
 use mntr_nfs::server::Server;
@@ -18,7 +18,7 @@ use ntfs::disk::{Access, FileDevice};
 use crate::disks;
 use crate::mounting;
 
-const NFS_OPTIONS: &str = "vers=3,tcp,locallocks,nfc,rsize=1048576,wsize=524288,readahead=1,dsize=65536";
+const NFS_OPTIONS: &str = "vers=3,tcp,locallocks,nfc,rsize=262144,wsize=524288,readahead=5,dsize=65536";
 
 type Serving = (Arc<Server>, JoinHandle<io::Result<()>>, u16);
 
@@ -91,6 +91,7 @@ impl Borrowed {
 
 pub struct Exports {
     path: PathBuf,
+    durability: Mutex<Durability>,
     live: Mutex<BTreeMap<String, Live>>,
 }
 
@@ -113,8 +114,28 @@ pub fn nfs_mount_at(point: &Path, token: &str) -> bool {
 }
 
 impl Exports {
-    pub fn new(path: PathBuf) -> Self {
-        Self { path, live: Mutex::new(BTreeMap::new()) }
+    pub fn new(path: PathBuf, durability: Durability) -> Self {
+        Self { path, durability: Mutex::new(durability), live: Mutex::new(BTreeMap::new()) }
+    }
+
+    pub fn durability(&self) -> Durability {
+        *locked(&self.durability)
+    }
+
+    pub fn sync_all(&self) -> Vec<String> {
+        let live: Vec<(String, Arc<Server>)> = locked(&self.live).iter().map(|(id, l)| (id.clone(), l.server.clone())).collect();
+        live.into_iter().filter_map(|(id, server)| server.context().fs.sync().err().map(|e| format!("sync {id}: {e}"))).collect()
+    }
+
+    pub fn set_durability(&self, durability: Durability) {
+        *locked(&self.durability) = durability;
+        for live in locked(&self.live).values() {
+            live.server.context().fs.set_durability(durability);
+        }
+    }
+
+    pub fn flush_failures(&self) -> Vec<(String, Option<String>)> {
+        locked(&self.live).iter().map(|(id, live)| (id.clone(), live.server.context().fs.flush_failure())).collect()
     }
 
     pub fn is_live(&self, id: &str) -> bool {
@@ -136,6 +157,7 @@ impl Exports {
     fn serve(&self, fs: Filesystem, owner: Credentials, secret: u64, port: u16) -> Result<Serving, String> {
         let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        fs.set_durability(self.durability());
         let server = Arc::new(Server::new(Context::new(fs, owner, Secret(secret))));
         let running = server.clone();
         let thread = thread::spawn(move || running.serve(listener));

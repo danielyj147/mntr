@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
 use mntr_fs::{Filesystem, FsError, FsResult, ItemId, Kind, XattrPolicy};
@@ -18,6 +18,7 @@ pub struct Sidecars {
     pending: Mutex<HashMap<u64, Vec<u8>>>,
     merged: Mutex<HashMap<u64, u64>>,
     spilled: Mutex<HashMap<u64, u64>>,
+    emptied: Mutex<HashSet<u64>>,
 }
 
 fn read_file(fs: &Filesystem, file: ItemId) -> FsResult<Vec<u8>> {
@@ -84,6 +85,10 @@ impl Sidecars {
         self.merged.lock().unwrap_or_else(|p| p.into_inner()).get(&item.0).map(|&sibling| ItemId(sibling))
     }
 
+    fn emptied(&self) -> std::sync::MutexGuard<'_, HashSet<u64>> {
+        self.emptied.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
     fn spilled_file(&self, sibling: ItemId) -> Option<ItemId> {
         self.spilled.lock().unwrap_or_else(|p| p.into_inner()).get(&sibling.0).map(|&file| ItemId(file))
     }
@@ -115,8 +120,8 @@ impl Sidecars {
             }
         }
         let contents = stored(fs, sibling)?;
-        let empty = contents.finder_info.is_none() && contents.attributes.is_empty() && contents.resource_fork.is_none();
-        Ok((!empty).then(|| appledouble::encode(&contents)))
+        let present = !contents.is_empty() || self.emptied().contains(&sibling.0);
+        Ok(present.then(|| appledouble::encode(&contents)))
     }
 
     pub fn create(&self, fs: &Filesystem, sibling: ItemId) -> FsResult<()> {
@@ -148,10 +153,16 @@ impl Sidecars {
         let Some(buffer) = self.pending.lock().unwrap_or_else(|p| p.into_inner()).remove(&sibling.0) else { return Ok(()) };
         match appledouble::decode(&buffer) {
             Ok(_) if self.spilled_file(sibling).is_some() => self.spill(fs, sibling, &buffer),
-            Ok(contents) => match store(fs, sibling, contents) {
-                Err(FsError::NoSpace(_)) => self.spill(fs, sibling, &buffer),
-                other => other,
-            },
+            Ok(contents) => {
+                match contents.is_empty() {
+                    true => self.emptied().insert(sibling.0),
+                    false => self.emptied().remove(&sibling.0),
+                };
+                match store(fs, sibling, contents) {
+                    Err(FsError::NoSpace(_)) => self.spill(fs, sibling, &buffer),
+                    other => other,
+                }
+            }
             Err(_) if buffer.is_empty() => Ok(()),
             Err(_) => {
                 self.pending.lock().unwrap_or_else(|p| p.into_inner()).insert(sibling.0, buffer);
@@ -162,6 +173,7 @@ impl Sidecars {
 
     pub fn remove(&self, fs: &Filesystem, sibling: ItemId) -> FsResult<()> {
         self.pending.lock().unwrap_or_else(|p| p.into_inner()).remove(&sibling.0);
+        self.emptied().remove(&sibling.0);
         if self.spilled.lock().unwrap_or_else(|p| p.into_inner()).remove(&sibling.0).is_some() {
             let (directory, name) = fs.place(sibling)?;
             match fs.remove(directory, &format!("{PREFIX}{name}")) {

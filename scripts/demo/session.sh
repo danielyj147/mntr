@@ -1,6 +1,6 @@
 #!/bin/zsh
 set -u
-mntr() { env MNTR_IMAGES_ONLY=1 MNTR_LOG=$DEMO/mntr.log MNTR_STATE_DIR=$DEMO/state $BIN/mntr "$@"; }
+mntr() { env MNTR_IMAGES_ONLY=1 MNTR_LOG=$DEMO/mntr.log MNTR_STATE_DIR=$DEMO/state MNTR_SETTINGS_DIR=$DEMO/settings $BIN/mntr "$@"; }
 pause() { perl -e "select(undef,undef,undef,$1)"; }
 note() { print -P "%F{8}# $1%f"; pause 0.8; }
 typed() {

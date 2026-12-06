@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::disk::BlockDevice;
 
 const PAGE: u64 = 4096;
-const LARGEST_CACHED_READ: usize = 256 * 1024;
+const LARGEST_CACHED_READ: usize = 64 * 1024;
 const WINDOW_PAGES: u64 = 16;
 const PREFETCH_CHUNK_PAGES: usize = 256;
 

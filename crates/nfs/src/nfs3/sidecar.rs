@@ -15,6 +15,7 @@ const EXCLUSIVE: u32 = 2;
 const EXIST: u32 = 17;
 const NOENT: u32 = 2;
 const INVAL: u32 = 22;
+const SIDECAR_TRACE: u64 = 1 << 62;
 
 pub enum Route {
     Real,
@@ -114,6 +115,7 @@ pub fn dispatch(request: &mut Request, procedure: u32, sibling: ItemId) -> Resul
             request.arguments.u32()?;
             let stable = request.arguments.u32()?;
             let data = request.arguments.opaque(LARGEST_TRANSFER as usize)?;
+            crate::trace::write(sibling.0 | SIDECAR_TRACE, offset, data.len(), 0, stable);
             let outcome = sidecars.write(&fs, sibling, offset, data).and_then(|_| if stable == UNSTABLE { Ok(()) } else { sidecars.commit(&fs, sibling) });
             match outcome {
                 Ok(()) => {
@@ -127,8 +129,9 @@ pub fn dispatch(request: &mut Request, procedure: u32, sibling: ItemId) -> Resul
             }
         }
         21 => {
-            request.arguments.u64()?;
-            request.arguments.u32()?;
+            let offset = request.arguments.u64()?;
+            let count = request.arguments.u32()?;
+            crate::trace::commit(sibling.0 | SIDECAR_TRACE, offset, count);
             match sidecars.commit(&fs, sibling) {
                 Ok(()) => {
                     request.status(OK);

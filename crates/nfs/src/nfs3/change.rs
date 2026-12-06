@@ -128,9 +128,9 @@ pub fn write(request: &mut Request) -> Result<(), Truncated> {
         }
     };
     let before = request.before(id);
-    crate::trace::write(id.0, offset, data.len(), before.as_ref().map_or(0, |a| a.size));
+    crate::trace::write(id.0, offset, data.len(), before.as_ref().map_or(0, |a| a.size), stable);
     let fs = request.context.fs.clone();
-    let outcome = fs.write(id, offset, data).and_then(|_| if stable == UNSTABLE { Ok(()) } else { fs.sync() });
+    let outcome = fs.healthy().and_then(|_| fs.write(id, offset, data)).and_then(|_| if stable == UNSTABLE { Ok(()) } else { fs.sync() });
     match outcome {
         Ok(()) => {
             request.status(OK);
@@ -148,8 +148,11 @@ pub fn write(request: &mut Request) -> Result<(), Truncated> {
 
 pub fn commit(request: &mut Request) -> Result<(), Truncated> {
     let id = request.item()?;
-    request.arguments.u64()?;
-    request.arguments.u32()?;
+    let offset = request.arguments.u64()?;
+    let count = request.arguments.u32()?;
+    if let Ok(id) = &id {
+        crate::trace::commit(id.0, offset, count);
+    }
     let id = match id {
         Ok(id) => id,
         Err(status) => {
@@ -159,7 +162,7 @@ pub fn commit(request: &mut Request) -> Result<(), Truncated> {
         }
     };
     let before = request.before(id);
-    match request.context.fs.sync() {
+    match request.context.fs.commit() {
         Ok(()) => {
             request.status(OK);
             request.wcc(before.as_ref(), id);
