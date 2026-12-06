@@ -4,7 +4,7 @@ cd "${0:A:h}/../.."
 W=$PWD/target/scratch/versus-apfs
 BIN=${MNTR_BIN:-$PWD/target/dev/release}
 WORKLOAD=$PWD/scripts/bench/workload.py
-ENVS=(MNTR_IMAGES_ONLY=1 MNTR_LOG=$W/mntr.log MNTR_STATE_DIR=$W/state MNTR_SETTINGS_DIR=$W/settings MNTR_DESKTOP=0 MNTR_RSS_LIMIT_MIB=2048 MNTR_FLUSH_WITHIN_MS=${MNTR_FLUSH_WITHIN_MS:-})
+ENVS=(MNTR_IMAGES_ONLY=1 MNTR_LOG=$W/mntr.log MNTR_STATE_DIR=$W/state MNTR_SETTINGS_DIR=$W/settings MNTR_DESKTOP=0 MNTR_RSS_LIMIT_MIB=2048 ${MNTR_FLUSH_WITHIN_MS:+MNTR_FLUSH_WITHIN_MS=$MNTR_FLUSH_WITHIN_MS})
 cli() { env ${ENVS[@]} $BIN/mntr "$@"; }
 wait_for() { local t=$SECONDS; until eval "$1" >/dev/null 2>&1; do (( SECONDS - t > ${2:-60} )) && return 1; perl -e 'select(undef,undef,undef,0.2)'; done; }
 mounted() { mount | grep -q " on /Volumes/$1 ("; }
@@ -42,7 +42,7 @@ remount() {
   fi
   sudo -n purge
 }
-print "NTFS flush: ${MNTR_FLUSH_WITHIN_MS:+within ${MNTR_FLUSH_WITHIN_MS} ms}${MNTR_FLUSH_WITHIN_MS:-on every COMMIT}"
+print "NTFS $(cli writes | cut -d" " -f1-2)${MNTR_FLUSH_WITHIN_MS:+, MNTR_FLUSH_WITHIN_MS=$MNTR_FLUSH_WITHIN_MS}"
 mount_ntfs
 for phase in write-big read-big small-writes write-tree read-tree stat-tree renames remove; do
   for volume in APFSBENCH NTFSBENCH; do

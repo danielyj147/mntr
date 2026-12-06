@@ -4,7 +4,8 @@ cd "${0:A:h}/../.."
 W=$PWD/target/scratch/gaps
 extra=${1:-}
 delay=${MNTR_NFS_SLOW_DEVICE_MS:-6}
-rm -rf $W; mkdir -p $W/mnt
+rm -rf $W; mkdir -p $W/mnt target/scratch/bench
+[ -f target/scratch/bench/200m.bin ] || head -c $((200 << 20)) /dev/urandom > target/scratch/bench/200m.bin
 cp -c target/fixtures/blank-2g.img $W/vol.img 2>/dev/null || cp -c target/fixtures/blank.img $W/vol.img
 MNTR_NFS_SLOW_DEVICE_MS=$delay MNTR_NFS_TRACE=1 MNTR_NFS_EXPORT=/g ./target/dev/release/mntr-nfs serve $W/vol.img 20499 read-write 2> $W/server.log &
 server=$!

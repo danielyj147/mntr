@@ -108,7 +108,7 @@ fn status(config: &Config) -> Result<(), String> {
         println!("{}", guide::hint());
     }
     if let Some(writes) = running.then(|| requests::ask(config, "writes").ok()).flatten() {
-        println!("{}", writes.trim());
+        println!("{}", writes.split(" (").next().unwrap_or_default().trim());
     }
     let recorded = snapshot::read(&config.snapshot_path()).map_err(|e| e.to_string())?;
     let present = disks::claimed(config)?;

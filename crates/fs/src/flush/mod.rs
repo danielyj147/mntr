@@ -9,7 +9,7 @@ use crate::errors::{FsError, FsResult};
 use crate::mount::Shared;
 
 const TICK: Duration = Duration::from_millis(50);
-const SAFE_WINDOW: Duration = Duration::from_secs(1);
+const UNCOMMITTED_WINDOW: Duration = Duration::from_secs(1);
 const SOFT_LEVELS: usize = 48;
 const SOFT_BYTES: u64 = 64 << 20;
 const THROTTLE_LEVELS: usize = 128;
@@ -31,7 +31,7 @@ impl Durability {
 
     fn window(self) -> Duration {
         match self {
-            Durability::OnCommit => SAFE_WINDOW,
+            Durability::OnCommit => UNCOMMITTED_WINDOW,
             Durability::Within(window) => window,
         }
     }

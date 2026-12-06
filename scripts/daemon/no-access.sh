@@ -20,7 +20,7 @@ start_daemon
 dev=$(diskutil image attach --noMount $W/vol.img 2>/dev/null | awk '/^\/dev\/disk/{print $1}' | head -1)
 diskutil mount ${dev#/dev/} >/dev/null 2>&1
 check "without Full Disk Access the drive goes to macOS, read-only" 'wait_for "[ \"\$(mounted_as)\" = ntfs ]" 30 && mount | grep " on /Volumes/POP (" | grep -q read-only'
-check "status says why" 'cli status | grep -E "^POP " | grep -q "Full Disk Access"'
+check "status says why" 'wait_for "cli status | grep -E \"^POP \" | grep -q \"Full Disk Access\"" 10'
 check "status tells how to fix it" 'cli status | grep -q "mntr access --wait"'
 check "mntr access reports it" '[ "$(cli access)" = "Full Disk Access: missing" ]'
 cli access --wait > $W/waited 2>&1 &

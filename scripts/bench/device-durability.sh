@@ -1,18 +1,22 @@
 #!/bin/zsh
 set -u
 cd "${0:A:h}/../.."
-device=${1:?usage: device-durability.sh /dev/rdiskNsM [setting ...]  (setting = build:window:phases, window = commit or milliseconds)}
+device=${1:?usage: device-durability.sh /dev/rdiskNsM [setting ...]  (setting = build:window:phases; build = new, or head for a build in target/scratch/build-head; window = commit or milliseconds; phases = all or small)}
 shift
 settings=("$@")
-(( $# )) || settings=(new:1000:all new:200:all new:50:all new:commit:all head:commit:small)
+(( $# )) || settings=(new:1000:all new:200:all new:50:all new:commit:all)
 W=$PWD/target/scratch/device-durability
-T=.ntfs_bridge_rw_test
+T=.mntr-bench
 port=${PORT:-20515}
 source=$PWD/target/scratch/bench/1g.bin
 typeset -A builds=(new $PWD/target/dev/release head $PWD/target/scratch/build-head/release)
 mount | grep -q "${device/rdisk/disk} \|${device} " && { print "$device is mounted; release it first"; exit 1; }
 sudo -n lsof $device ${device/rdisk/disk} 2>/dev/null | grep -q . && { print "$device is open in another process; release it first"; exit 1; }
 mkdir -p $W/mnt $W/results
+for setting in $settings; do
+  build=${setting%%:*}
+  [ -x "${builds[$build]:-}/mntr-nfs" ] || { print "no mntr-nfs for build '$build' in ${builds[$build]:-target/scratch/build-head/release}; build it there first"; exit 1; }
+done
 [ -f $source ] || head -c $((1 << 30)) /dev/urandom > $source
 release() {
   local t=$SECONDS
@@ -77,7 +81,9 @@ if [ "${READS:-1}" = 1 ]; then
   mkdir -p $W/mnt/$T/reads
   cp $source $W/mnt/$T/reads/big.bin
   stop
-  for choice in head:1048576:1 new:1048576:1 new:262144:5 head:1048576:1 new:1048576:1 new:262144:5; do
+  choices=(new:1048576:1 new:262144:5 new:1048576:1 new:262144:5)
+  [ -x ${builds[head]}/mntr-nfs ] && choices=(head:1048576:1 $choices head:1048576:1)
+  for choice in $choices; do
     IFS=: read build rsize ahead <<< $choice
     serve $build 1000 $rsize $ahead
     started=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')

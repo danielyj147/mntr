@@ -68,6 +68,8 @@ Finder, `cp`, `rsync` and other apps see an ordinary volume. Nothing is loaded i
 | `mntr dot-clean [--recursive] <folder>` | Fold leftover `._` files into the files they belong to |
 | `mntr logs [-f] [lines]` | What mntr did and why |
 | `mntr access [--wait]` | Whether Full Disk Access is active (and wait for it) |
+| `mntr writes` | Whether closing a file waits for the disk (see [Safety](#safety)) |
+| `sudo mntr writes strict` | Make every close and `fsync` wait for the disk; `standard` returns to the default |
 | `mntr version` | The installed version |
 | `sudo mntr uninstall` | Remove mntr completely |
 
@@ -99,15 +101,15 @@ mntr refuses to write when writing could damage the drive, and says why in a not
 
 ## Speed
 
-Measured on one 4 TB USB 3 hard drive with the default write mode. The folder figure comes from
-v0.1.0, the others from the build after it.
+Measured on one 4 TB USB 3 hard drive with the default write mode. The folder figure was measured
+with v0.1.0.
 
 - **Large files** write at about 100 MB/s and read at about 130 MB/s, the speed of the drive itself.
-- **Small files:** 1,000 files of 4 KiB are written in 8.5 to 11.6 s, and a 2,000-file folder tree of
+- **Small files:** 1,000 files of 4 KiB are written in 8 to 12 s, and a 2,000-file folder tree of
   369 MiB in 25 to 26 s.
 - **Folders** list quickly right after plugging in, because mntr reads the drive's folder structure
-  in the background: the eight largest folders of that drive list in 2.4 s from cold, against 22 s before
-  this work.
+  in the background: the eight largest folders of that drive list in 2.4 s from cold, against 22 s
+  without that background reading.
 
 ## Safety
 
@@ -119,8 +121,9 @@ v0.1.0, the others from the build after it.
   and the volume stays consistent.
 - `fsync` does not wait for the disk either, unlike on APFS, because mntr cannot tell it apart from
   closing a file. `sudo mntr writes strict` makes every close and `fsync` wait until the data is on
-  the disk, which databases and similar apps rely on. Small files become about ten times slower on a
-  hard drive. `sudo mntr writes standard` returns to the default.
+  the disk, which databases and similar apps rely on. It costs a flush of the drive per file: on the
+  drive above, 1,000 small files took 150 to 500 s instead of about 10 s. `sudo mntr writes standard`
+  returns to the default.
 - The engine never trusts its own success: an integrity checker covers the structures it writes,
   and a test harness replays every possible crash point of each operation (including torn writes)
   against it.
@@ -179,6 +182,14 @@ images: `scripts/fixtures/build.sh` creates them (it needs `mkntfs` and `ntfscp`
 | `scripts/daemon/xattrs-after-listing.sh` | Extended attributes, `._` entries, trash |
 | `scripts/daemon/dot-clean-e2e.sh` | `mntr dot-clean` |
 | `scripts/daemon/no-access.sh` | Behaviour without Full Disk Access |
+| `scripts/daemon/crash-mid-copy.sh` | Killing mntr-daemon mid-copy leaves a clean volume |
+| `scripts/daemon/fast-exits.sh` | Eject, sleep and shutdown save writes made moments before |
+| `scripts/daemon/writes-switch.sh` | `mntr writes standard` and `strict` |
+| `scripts/daemon/disk-error.sh` | A failed write to the disk is logged and stops later writes |
+
+`scripts/bench` holds the benchmarks behind the Speed and Safety figures: `versus-apfs.sh` compares
+mntr with APFS on disk images, `apfs-write-lag.sh` measures when APFS writes a closed file, and
+`device-durability.sh` measures speed and write delay on a real drive while mntr is not using it.
 
 These reinstall or restart the installed mntr, so run them only on a Mac where mntr is installed:
 `scripts/install/beside-other-daemons.sh`, `scripts/install/leftover-mount.sh`,

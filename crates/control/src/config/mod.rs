@@ -72,8 +72,8 @@ impl Config {
             }
         }
         config.durability = match env::var("MNTR_FLUSH_WITHIN_MS") {
-            Ok(_) => Durability::from_environment(),
-            Err(_) => Writes::load(&config.settings_dir).durability(),
+            Ok(value) if !value.is_empty() => Durability::from_environment(),
+            _ => Writes::load(&config.settings_dir).durability(),
         };
         config
     }
