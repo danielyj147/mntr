@@ -90,14 +90,23 @@ mntr refuses to write when writing could damage the drive, and says why in a not
   `mntr trash` moves files into the drive's own `.Trashes` folder instead; a ready-made
   [Yazi](https://yazi-rs.github.io) plugin is in `scripts/yazi`.
 - **Extended attributes** (tags, colours, quarantine, resource forks) are stored as NTFS named
-  streams, invisible to Windows Explorer. `ls -a` shows a `._name` entry next to files that have
-  them; that is how macOS reads attributes over NFS, and nothing extra is written to the drive. When
-  a file's NTFS record has no room left, its attributes go into a real `._name` file instead.
+  streams, invisible to Windows Explorer. macOS reads them over NFS through `._name` files that mntr
+  answers for but never lists, so `ls -a`, `git status` and copies show only your own files, and
+  nothing extra is written to the drive. When a file's NTFS record has no room left, its attributes
+  go into a real `._name` file instead.
 - **Old `._` files** written by other tools are read correctly; `mntr dot-clean` folds them into
   named streams and deletes them, after checking that every value reads back identically.
+- **Permissions.** NTFS has no Unix permissions. Files show as `rw-r--r--` (`r--r--r--` when Windows
+  marks them read-only) and folders as `rwxr-xr-x`. `chmod` succeeds but changes nothing, so
+  `rsync -a` re-applies permissions on every run, although it copies no file data again.
 - **Not supported yet:** writing into NTFS-compressed or sparse files (they stay readable), files
-  encrypted with Windows EFS (neither readable nor writable), symbolic links, and renaming or
-  deleting one name of a file that has several hard links. These operations fail with an error.
+  encrypted with Windows EFS (neither readable nor writable), symbolic links, creating hard links,
+  and renaming or deleting one name of a file that has several hard links. These operations fail
+  with an error.
+- **Other limits.** Dates before 1970 are stored wrongly (a file dated 1969 shows 2105), because
+  NFS version 3 has no negative times. Names that Windows reserves, such as `CON` or `NUL`, can be
+  created but Windows cannot open them. Resource forks of many megabytes are slow to write, because
+  macOS rewrites the whole `._` file for every 128 KiB: 32 MiB takes about 18 s.
 
 ## Speed
 
@@ -110,6 +119,10 @@ figure, which was measured with v0.1.0.
 - **Folders** list quickly right after plugging in, because mntr reads the drive's folder structure
   in the background: the eight largest folders of that drive list in 2.4 s from cold, against 22 s
   without that background reading.
+- **Very large folders** list more slowly since v0.2.1, which stopped macOS from fetching attributes
+  together with folder listings so that tags always show. On a disk image, a plain `ls` of a
+  20,000-file folder takes about 4.5 s instead of 1 s, while `ls -l` and `find` take as long as
+  before. This has not been measured on the hard drive yet.
 
 ## Safety
 
@@ -169,7 +182,7 @@ library.
 | `crates/nfs` | The NFSv3 server, `._` entries and `dot-clean` |
 | `crates/control` | `mntr` and `mntr-daemon` |
 | `crates/census`, `crates/testkit` | Inspection and test tools |
-| `crates/ffi`, `fskit` | An FSKit module, unused until macOS enables third-party FSKit modules |
+| `crates/ffi`, `fskit` | An FSKit module, not used yet |
 
 `cargo test --workspace` runs the unit tests. The engine and end-to-end suites run on NTFS disk
 images: `scripts/fixtures/build.sh` creates them (it needs `mkntfs` and `ntfscp` from ntfs-3g), then:
@@ -186,6 +199,14 @@ images: `scripts/fixtures/build.sh` creates them (it needs `mkntfs` and `ntfscp`
 | `scripts/daemon/fast-exits.sh` | Eject, sleep and shutdown save writes made moments before |
 | `scripts/daemon/writes-switch.sh` | `mntr writes standard` and `strict` |
 | `scripts/daemon/disk-error.sh` | A failed write to the disk is logged and stops later writes |
+| `scripts/edge/fsx.sh` | Random file operations checked against the same operations on APFS, with remounts |
+| `scripts/edge/compare.sh` | 69 edge cases run on mntr and on APFS side by side |
+| `scripts/edge/tools.sh` | git, cp, ditto, Foundation's `FileManager`, rsync, tar, zip, SQLite and a Python venv |
+| `scripts/edge/unplug.sh` | Unplugging the drive during a copy |
+| `scripts/edge/limits.sh` | A full drive, files over 4 GiB and a 20,000-file folder |
+| `scripts/edge/other-drives.sh` | exFAT, FAT, APFS and HFS+ drives are left to macOS |
+| `scripts/edge/upgrade-resume.sh` | Updating while a drive mounted by the previous version is in use (set `OLD_BIN`) |
+| `mntr-testkit fuzz-read <image> <seed> <rounds>` | Images with corrupted metadata are refused or read, without a crash or hang |
 
 `scripts/bench` holds the benchmarks behind the Speed and Safety figures: `versus-apfs.sh` compares
 mntr with APFS on disk images, `apfs-write-lag.sh` measures when APFS writes a closed file, and

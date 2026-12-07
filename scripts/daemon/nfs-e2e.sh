@@ -29,7 +29,10 @@ check "the mount belongs to the console user" 'mount | grep "on $P (nfs" | grep 
 perl -e 'select(undef,undef,undef,0.5)'
 print "      busy eject: $(swift scripts/daemon/unmount.swift $P 2>&1 | tail -1)"
 perl -e 'select(undef,undef,undef,3)'
-check "a refused eject leaves the volume mounted and served" 'mount | grep -q "on $P (nfs" && [ "$(perl -e "alarm 10; exec @ARGV" cat $P/e2e/data.bin | shasum)" = "$(shasum < $W/src.bin)" ]'
+served=$( [ "$(perl -e "alarm 10; exec @ARGV" cat $P/e2e/data.bin | shasum)" = "$(shasum < $W/src.bin)" ] && echo yes || echo no )
+listed=$(mount | grep -c "on $P (nfs")
+print "      after the refused eject: file served $served, mount listed $listed time(s)"
+check "a refused eject leaves the volume mounted and served" '[ $served = yes ] && wait_for "mount | grep -q \"on $P (nfs\"" 5'
 wait $holder
 sudo -n pkill -9 -f "^$BIN/mntr-daemon"; perl -e 'select(undef,undef,undef,0.5)'
 start_daemon

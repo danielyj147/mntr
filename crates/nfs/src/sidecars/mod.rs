@@ -5,6 +5,10 @@ use mntr_fs::{Filesystem, FsError, FsResult, ItemId, Kind, XattrPolicy};
 
 use crate::appledouble::{self, Contents};
 
+mod images;
+
+use images::Images;
+
 const PREFIX: &str = "._";
 const FINDER_INFO: &str = "com.apple.FinderInfo";
 const RESOURCE_FORK: &str = "com.apple.ResourceFork";
@@ -19,6 +23,7 @@ pub struct Sidecars {
     merged: Mutex<HashMap<u64, u64>>,
     spilled: Mutex<HashMap<u64, u64>>,
     emptied: Mutex<HashSet<u64>>,
+    images: Mutex<Images>,
 }
 
 fn read_file(fs: &Filesystem, file: ItemId) -> FsResult<Vec<u8>> {
@@ -85,8 +90,32 @@ impl Sidecars {
         self.merged.lock().unwrap_or_else(|p| p.into_inner()).get(&item.0).map(|&sibling| ItemId(sibling))
     }
 
+    fn pending(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Vec<u8>>> {
+        self.pending.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
     fn emptied(&self) -> std::sync::MutexGuard<'_, HashSet<u64>> {
         self.emptied.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn images(&self) -> std::sync::MutexGuard<'_, Images> {
+        self.images.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn image(&self, fs: &Filesystem, sibling: ItemId) -> Option<Vec<u8>> {
+        let mut images = self.images();
+        let image = images.get(sibling.0)?;
+        if fs.xattr_lengths(sibling).is_ok_and(|lengths| lengths == image.lengths) {
+            return Some(image.bytes.clone());
+        }
+        images.forget(sibling.0);
+        None
+    }
+
+    fn keep_image(&self, fs: &Filesystem, sibling: ItemId, bytes: Vec<u8>) -> FsResult<()> {
+        let lengths = fs.xattr_lengths(sibling)?;
+        self.images().keep(sibling.0, bytes, lengths);
+        Ok(())
     }
 
     fn spilled_file(&self, sibling: ItemId) -> Option<ItemId> {
@@ -108,7 +137,7 @@ impl Sidecars {
     }
 
     pub fn content(&self, fs: &Filesystem, sibling: ItemId) -> FsResult<Option<Vec<u8>>> {
-        if let Some(buffer) = self.pending.lock().unwrap_or_else(|p| p.into_inner()).get(&sibling.0) {
+        if let Some(buffer) = self.pending().get(&sibling.0) {
             return Ok(Some(buffer.clone()));
         }
         if let Some(file) = self.spilled_file(sibling) {
@@ -119,38 +148,53 @@ impl Sidecars {
                 }
             }
         }
+        if let Some(bytes) = self.image(fs, sibling) {
+            return Ok(Some(bytes));
+        }
         let contents = stored(fs, sibling)?;
-        let present = !contents.is_empty() || self.emptied().contains(&sibling.0);
-        Ok(present.then(|| appledouble::encode(&contents)))
+        if contents.is_empty() && !self.emptied().contains(&sibling.0) {
+            return Ok(None);
+        }
+        let bytes = appledouble::encode(&contents);
+        self.keep_image(fs, sibling, bytes.clone())?;
+        Ok(Some(bytes))
+    }
+
+    fn edit(&self, fs: &Filesystem, sibling: ItemId, change: impl FnOnce(&mut Vec<u8>)) -> FsResult<()> {
+        let mut pending = self.pending();
+        if !pending.contains_key(&sibling.0) {
+            drop(pending);
+            let current = self.content(fs, sibling)?.unwrap_or_default();
+            pending = self.pending();
+            pending.entry(sibling.0).or_insert(current);
+        }
+        if let Some(buffer) = pending.get_mut(&sibling.0) {
+            change(buffer);
+        }
+        Ok(())
     }
 
     pub fn create(&self, fs: &Filesystem, sibling: ItemId) -> FsResult<()> {
-        let current = self.content(fs, sibling)?.unwrap_or_default();
-        self.pending.lock().unwrap_or_else(|p| p.into_inner()).entry(sibling.0).or_insert(current);
-        Ok(())
+        self.edit(fs, sibling, |_| {})
     }
 
     pub fn write(&self, fs: &Filesystem, sibling: ItemId, offset: u64, data: &[u8]) -> FsResult<()> {
-        let current = self.content(fs, sibling)?.unwrap_or_default();
-        let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
-        let buffer = pending.entry(sibling.0).or_insert(current);
-        let end = offset as usize + data.len();
-        if buffer.len() < end {
-            buffer.resize(end, 0);
-        }
-        buffer[offset as usize..end].copy_from_slice(data);
-        Ok(())
+        self.edit(fs, sibling, |buffer| {
+            let end = offset as usize + data.len();
+            if buffer.len() < end {
+                buffer.resize(end, 0);
+            }
+            buffer[offset as usize..end].copy_from_slice(data);
+        })
     }
 
     pub fn truncate(&self, fs: &Filesystem, sibling: ItemId, size: u64) -> FsResult<()> {
-        let current = self.content(fs, sibling)?.unwrap_or_default();
-        let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
-        pending.entry(sibling.0).or_insert(current).resize(size as usize, 0);
-        Ok(())
+        self.edit(fs, sibling, |buffer| buffer.resize(size as usize, 0))
     }
 
     pub fn commit(&self, fs: &Filesystem, sibling: ItemId) -> FsResult<()> {
-        let Some(buffer) = self.pending.lock().unwrap_or_else(|p| p.into_inner()).remove(&sibling.0) else { return Ok(()) };
+        let Some(buffer) = self.pending().remove(&sibling.0) else { return Ok(()) };
+        self.images().forget(sibling.0);
         match appledouble::decode(&buffer) {
             Ok(_) if self.spilled_file(sibling).is_some() => self.spill(fs, sibling, &buffer),
             Ok(contents) => {
@@ -159,21 +203,23 @@ impl Sidecars {
                     false => self.emptied().remove(&sibling.0),
                 };
                 match store(fs, sibling, contents) {
+                    Ok(()) => self.keep_image(fs, sibling, buffer),
                     Err(FsError::NoSpace(_)) => self.spill(fs, sibling, &buffer),
-                    other => other,
+                    Err(e) => Err(e),
                 }
             }
             Err(_) if buffer.is_empty() => Ok(()),
             Err(_) => {
-                self.pending.lock().unwrap_or_else(|p| p.into_inner()).insert(sibling.0, buffer);
+                self.pending().insert(sibling.0, buffer);
                 Ok(())
             }
         }
     }
 
     pub fn remove(&self, fs: &Filesystem, sibling: ItemId) -> FsResult<()> {
-        self.pending.lock().unwrap_or_else(|p| p.into_inner()).remove(&sibling.0);
+        self.pending().remove(&sibling.0);
         self.emptied().remove(&sibling.0);
+        self.images().forget(sibling.0);
         if self.spilled.lock().unwrap_or_else(|p| p.into_inner()).remove(&sibling.0).is_some() {
             let (directory, name) = fs.place(sibling)?;
             match fs.remove(directory, &format!("{PREFIX}{name}")) {
@@ -186,28 +232,5 @@ impl Sidecars {
 
     pub fn exists(&self, fs: &Filesystem, sibling: ItemId) -> FsResult<bool> {
         Ok(self.content(fs, sibling)?.is_some())
-    }
-
-    pub fn synthesized_size(&self, fs: &Filesystem, directory: ItemId, sibling: ItemId, sibling_name: &str) -> Option<u64> {
-        let name = format!("{PREFIX}{sibling_name}");
-        if name.len() > 255 {
-            return None;
-        }
-        let size = self.size(fs, sibling)?;
-        matches!(fs.lookup(directory, &name), Err(FsError::NotFound)).then_some(size)
-    }
-
-    fn size(&self, fs: &Filesystem, sibling: ItemId) -> Option<u64> {
-        if let Some(buffer) = self.pending.lock().unwrap_or_else(|p| p.into_inner()).get(&sibling.0) {
-            return Some(buffer.len() as u64);
-        }
-        if let Some(file) = self.spilled_file(sibling) {
-            return fs.attributes(file).ok().map(|a| a.size);
-        }
-        let lengths = fs.xattr_lengths(sibling).ok()?;
-        let fork = lengths.iter().find(|(name, _)| name == RESOURCE_FORK).map_or(0, |(_, length)| *length);
-        let others: Vec<(&str, u64)> = lengths.iter().filter(|(name, _)| name != FINDER_INFO && name != RESOURCE_FORK).map(|(name, length)| (name.as_str(), *length)).collect();
-        let finder = lengths.iter().any(|(name, _)| name == FINDER_INFO);
-        (finder || fork > 0 || !others.is_empty()).then(|| appledouble::encoded_size(others, fork))
     }
 }

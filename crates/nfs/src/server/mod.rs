@@ -114,25 +114,22 @@ fn answer(context: &Context, replies: &Replies, record: &[u8]) -> Option<Vec<u8>
             if remembered {
                 match replies.begin(call.xid, call.procedure) {
                     Seen::New => {}
-                    Seen::StillRunning => {
-                        trace::duplicate(call.xid, false);
-                        return None;
-                    }
                     Seen::Answered(reply) => {
-                        trace::duplicate(call.xid, true);
+                        trace::duplicate(call.xid);
                         return Some(reply);
                     }
                 }
             }
             let (xid, procedure) = (call.xid, call.procedure);
             let started = std::time::Instant::now();
-            let outcome = match (call.program, call.version) {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match (call.program, call.version) {
                 (nfs3::PROGRAM, nfs3::VERSION) => nfs3::dispatch(context, call.procedure, call.arguments),
                 (nfs3::PROGRAM, _) => Outcome::ProgramMismatch { low: nfs3::VERSION, high: nfs3::VERSION },
                 (mountd::PROGRAM, mountd::VERSION) => mountd::dispatch(context, call.procedure, call.arguments),
                 (mountd::PROGRAM, _) => Outcome::ProgramMismatch { low: mountd::VERSION, high: mountd::VERSION },
                 _ => Outcome::ProgramUnavailable,
-            };
+            }))
+            .unwrap_or(Outcome::SystemError);
             let micros = started.elapsed().as_micros();
             let reply = rpc::reply(xid, outcome);
             trace::finished(xid, procedure, micros, &reply);

@@ -12,6 +12,7 @@ mod dotclean_mismatch;
 mod dump_record;
 mod frag_probe;
 mod fs_smoke;
+mod fuzz_read;
 mod inject_fault;
 mod layout;
 mod levels;
@@ -44,6 +45,7 @@ const USAGE: &str = "usage:
   mntr-testkit survey-security <image>
   mntr-testkit scenario <fixture> <create-basic|create-many|remove-many|churn> [count]
   mntr-testkit bench <fixture> <chunk-kb>
+  mntr-testkit fuzz-read <fixture> <seed> <rounds | round N>
   mntr-testkit inject-fault <image> <bitmap|torn-record|cross-link|index-key|stale-size|security-id|next-instance|link-count>";
 
 fn main() -> ExitCode {
@@ -85,6 +87,8 @@ fn main() -> ExitCode {
         ["probe-finder-info", fixture] => probe_streams::probe_finder_info(PathBuf::from(fixture)),
         ["probe-streams", image] => probe_streams::run(PathBuf::from(image)),
         ["inject-fault", image, fault] => inject_fault::run(PathBuf::from(image), fault),
+        ["fuzz-read", fixture, seed, rounds] => fuzz_read::run(PathBuf::from(fixture), seed.parse().unwrap_or(1), rounds.parse().unwrap_or(1000), None),
+        ["fuzz-read", fixture, seed, "round", only] => fuzz_read::run(PathBuf::from(fixture), seed.parse().unwrap_or(1), 0, only.parse().ok()),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

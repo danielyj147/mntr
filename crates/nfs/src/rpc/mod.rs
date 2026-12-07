@@ -34,6 +34,7 @@ pub enum Outcome {
     ProgramMismatch { low: u32, high: u32 },
     ProcedureUnavailable,
     GarbageArguments,
+    SystemError,
 }
 
 pub enum Parsed<'a> {
@@ -89,6 +90,9 @@ pub fn reply(xid: u32, outcome: Outcome) -> Vec<u8> {
         }
         Outcome::GarbageArguments => {
             out.u32(4);
+        }
+        Outcome::SystemError => {
+            out.u32(5);
         }
     }
     out.bytes
@@ -150,6 +154,12 @@ mod tests {
         assert_eq!((call.xid, call.program, call.version, call.procedure), (42, 100003, 3, 1));
         assert_eq!((call.credentials.uid, call.credentials.gid), (501, 20));
         assert_eq!(call.arguments.u32().unwrap(), 0xdead_beef);
+    }
+
+    #[test]
+    fn system_error_is_an_accepted_reply_with_status_five() {
+        let words: Vec<u32> = reply(9, Outcome::SystemError).chunks(4).map(|w| u32::from_be_bytes(w.try_into().unwrap())).collect();
+        assert_eq!(words, [9, REPLY, MSG_ACCEPTED, AUTH_NONE, 0, 5]);
     }
 
     #[test]

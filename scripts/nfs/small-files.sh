@@ -8,7 +8,7 @@ cp -c target/fixtures/blank-2g.img $W/vol.img
 MNTR_NFS_SLOW_DEVICE_MS=${MNTR_NFS_SLOW_DEVICE_MS:-6} MNTR_NFS_TRACE=1 MNTR_NFS_EXPORT=/s ./target/dev/release/mntr-nfs serve $W/vol.img 20500 read-write 2> $W/server.log &
 server=$!
 until grep -q serving $W/server.log 2>/dev/null; do perl -e 'select(undef,undef,undef,0.1)'; done
-mount_nfs -o vers=3,tcp,port=20500,mountport=20500,locallocks,nfc,rsize=1048576,wsize=524288,readahead=128,dsize=65536 127.0.0.1:/s $W/mnt
+mount_nfs -o vers=3,tcp,port=20500,mountport=20500,locallocks,nfc,nordirplus,rsize=1048576,wsize=524288,readahead=128,dsize=65536 127.0.0.1:/s $W/mnt
 head -c 4096 /dev/urandom > $W/payload
 mkdir $W/mnt/d
 t0=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')

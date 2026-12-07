@@ -100,6 +100,9 @@ impl BlockDevice for CachedDevice {
     }
 
     fn read_blocks(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        if offset.checked_add(buf.len() as u64).is_none_or(|end| end > self.inner.size()) {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, format!("read of {} bytes at {offset} beyond the end of the device", buf.len())));
+        }
         if buf.is_empty() || buf.len() > LARGEST_CACHED_READ || self.inner.block_size() > PAGE {
             return self.inner.read_blocks(offset, buf);
         }
@@ -233,6 +236,17 @@ mod tests {
         assert_eq!(&got[..4096], &[7u8; 4096][..]);
         assert_eq!(&got[4096..4608], &[9u8; 512][..]);
         assert_eq!(&got[4608..], &[7u8; 3584][..]);
+    }
+
+    #[test]
+    fn refuses_reads_beyond_the_device_instead_of_allocating_for_them() {
+        let backing: Arc<dyn BlockDevice> = Arc::new(MemoryDevice::new(1 << 20, 512));
+        let cached = CachedDevice::new(backing, 1 << 20);
+        let mut record = vec![0u8; 1024];
+        assert!(cached.read_blocks(u64::MAX - 511, &mut record).is_err());
+        assert!(cached.read_blocks(1 << 40, &mut record).is_err());
+        assert!(cached.read_blocks((1 << 20) - 512, &mut record).is_err());
+        assert!(cached.read_blocks((1 << 20) - 1024, &mut record).is_ok());
     }
 
     #[test]

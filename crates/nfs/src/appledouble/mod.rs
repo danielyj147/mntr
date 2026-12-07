@@ -10,6 +10,7 @@ const ATTRIBUTES_HEADER_AT: usize = 84;
 const ATTRIBUTES_MAGIC: &[u8; 4] = b"ATTR";
 const ATTRIBUTE_ENTRIES_AT: usize = 120;
 const KERNEL_HEADER_REGION: usize = 4096 - EMPTY_RESOURCE_FORK.len();
+const KERNEL_GROWTH: usize = 4096;
 const LARGEST_NAME: usize = 127;
 
 pub const EMPTY_RESOURCE_FORK: [u8; 286] = empty_resource_fork();
@@ -141,14 +142,8 @@ fn attributes(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, Malformed> {
     Ok(found)
 }
 
-pub fn encoded_size<'a>(attributes: impl IntoIterator<Item = (&'a str, u64)>, resource_fork: u64) -> u64 {
-    let (mut entries, mut data) = (0u64, 0u64);
-    for (name, length) in attributes.into_iter().filter(|(name, _)| !name.is_empty() && name.len() <= LARGEST_NAME) {
-        entries += (11 + name.len() as u64 + 1).next_multiple_of(4);
-        data += length;
-    }
-    let header_region = (ATTRIBUTE_ENTRIES_AT as u64 + entries + data).max(KERNEL_HEADER_REGION as u64);
-    header_region + if resource_fork > 0 { resource_fork } else { EMPTY_RESOURCE_FORK.len() as u64 }
+fn kernel_header_region(data_end: usize) -> usize {
+    KERNEL_HEADER_REGION + data_end.saturating_sub(KERNEL_HEADER_REGION).next_multiple_of(KERNEL_GROWTH)
 }
 
 pub fn encode(contents: &Contents) -> Vec<u8> {
@@ -156,7 +151,7 @@ pub fn encode(contents: &Contents) -> Vec<u8> {
     let entry_sizes: Vec<usize> = attributes.iter().map(|(name, _)| (11 + name.len() + 1).next_multiple_of(4)).collect();
     let data_start = ATTRIBUTE_ENTRIES_AT + entry_sizes.iter().sum::<usize>();
     let data_length: usize = attributes.iter().map(|(_, value)| value.len()).sum();
-    let header_region = (data_start + data_length).max(KERNEL_HEADER_REGION);
+    let header_region = kernel_header_region(data_start + data_length);
     let fork: &[u8] = contents.resource_fork.as_deref().unwrap_or(&EMPTY_RESOURCE_FORK);
 
     let mut out = vec![0u8; header_region];
@@ -223,6 +218,10 @@ mod tests {
 
         let fork = decode(&fixture("rsrc")).unwrap();
         assert_eq!(fork.resource_fork.as_ref().map(Vec::len), Some(3000));
+
+        let grown = decode(&fixture("grown")).unwrap();
+        assert_eq!(names(&grown), ["com.apple.provenance", "com.example.first", "com.example.second"]);
+        assert_eq!(grown.attributes[2].1, vec![b'r'; 3000]);
     }
 
     #[test]
@@ -231,6 +230,14 @@ mod tests {
             let original = fixture(name);
             assert_eq!(encode(&decode(&original).unwrap()), original, "{name}");
         }
+    }
+
+    #[test]
+    fn grows_the_header_region_like_the_kernel() {
+        let grown = fixture("grown");
+        let encoded = encode(&decode(&grown).unwrap());
+        assert_eq!(encoded.len(), grown.len());
+        assert_eq!(encoded[..ATTRIBUTE_ENTRIES_AT], grown[..ATTRIBUTE_ENTRIES_AT]);
     }
 
     #[test]
@@ -252,18 +259,6 @@ mod tests {
         hidden_attributes[ATTRIBUTES_HEADER_AT..ATTRIBUTES_HEADER_AT + 4].copy_from_slice(b"XXXX");
         assert!(decode(&hidden_attributes).is_ok_and(|c| c.attributes.is_empty()));
         assert_eq!(decode_complete(&hidden_attributes), Err(Malformed));
-    }
-
-    #[test]
-    fn encoded_size_matches_encoding() {
-        for name in ["provenance", "user", "finder", "tags", "rsrc"] {
-            let contents = decode(&fixture(name)).unwrap();
-            let fork = contents.resource_fork.as_ref().map_or(0, |f| f.len() as u64);
-            let size = encoded_size(contents.attributes.iter().map(|(n, v)| (n.as_str(), v.len() as u64)), fork);
-            assert_eq!(size, encode(&contents).len() as u64, "{name}");
-        }
-        let big = Contents { finder_info: None, attributes: (0..40).map(|i| (format!("org.example.a-{i}"), vec![1; 300])).collect(), resource_fork: Some(vec![2; 5000]) };
-        assert_eq!(encoded_size(big.attributes.iter().map(|(n, v)| (n.as_str(), v.len() as u64)), 5000), encode(&big).len() as u64);
     }
 
     #[test]

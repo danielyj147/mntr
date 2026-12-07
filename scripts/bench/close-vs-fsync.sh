@@ -9,7 +9,7 @@ for extra in "" ",async"; do
   MNTR_NFS_WARM=0 MNTR_NFS_TRACE=1 MNTR_NFS_EXPORT=/s ./target/dev/release/mntr-nfs serve $W/vol.img $port read-write 2> $W/server.log &
   server=$!
   until grep -q serving $W/server.log 2>/dev/null; do perl -e 'select(undef,undef,undef,0.1)'; done
-  mount_nfs -o vers=3,tcp,port=$port,mountport=$port,locallocks,nfc,rsize=262144,wsize=524288,readahead=5,dsize=65536$extra 127.0.0.1:/s $W/mnt
+  mount_nfs -o vers=3,tcp,port=$port,mountport=$port,locallocks,nfc,nordirplus,rsize=262144,wsize=524288,readahead=5,dsize=65536$extra 127.0.0.1:/s $W/mnt
   python3 -I - $W/mnt <<'PY'
 import os, sys, time
 root = sys.argv[1]

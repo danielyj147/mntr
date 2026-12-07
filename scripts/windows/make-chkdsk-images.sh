@@ -12,7 +12,7 @@ serve_and_mount() {
   server=$!
   until grep -q serving $W/server.log 2>/dev/null; do perl -e 'select(undef,undef,undef,0.1)'; done
   mkdir -p $W/mnt
-  mount_nfs -o vers=3,tcp,port=$PORT,mountport=$PORT,locallocks,nfc,rsize=1048576,wsize=524288 127.0.0.1:/ $W/mnt
+  mount_nfs -o vers=3,tcp,port=$PORT,mountport=$PORT,locallocks,nfc,nordirplus,rsize=1048576,wsize=524288 127.0.0.1:/ $W/mnt
 }
 unmount_and_stop() { umount $W/mnt; kill -TERM $server; wait $server || true; tail -1 $W/server.log; }
 

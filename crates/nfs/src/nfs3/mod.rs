@@ -30,7 +30,7 @@ pub const ROFS: u32 = 30;
 pub const NOTDIR: u32 = 20;
 pub const STALE: u32 = 70;
 pub const BADHANDLE: u32 = 10001;
-pub const NOTSUPP: u32 = 10004;
+pub const ENOTSUP: u32 = 45;
 
 pub struct Context {
     pub fs: Arc<Filesystem>,
@@ -172,7 +172,7 @@ pub fn status_of(error: &FsError) -> u32 {
         FsError::NoSpace(_) => 28,
         FsError::ReadOnly(_) => ROFS,
         FsError::TooLarge(_) => 27,
-        FsError::Unsupported(_) | FsError::NoAttribute => NOTSUPP,
+        FsError::Unsupported(_) | FsError::NoAttribute => ENOTSUP,
         FsError::InvalidName(_) => INVAL,
         FsError::Stale => STALE,
         FsError::Io(_) => IO,
@@ -203,7 +203,7 @@ pub fn dispatch(context: &Context, procedure: u32, arguments: Decoder<'_>) -> Ou
         18 => info::fsstat(&mut request),
         19 => info::fsinfo(&mut request),
         20 => info::pathconf(&mut request),
-        5 | 10 | 11 | 15 => refuse::refuse(&mut request, procedure, NOTSUPP),
+        5 | 10 | 11 | 15 => refuse::refuse(&mut request, procedure, ENOTSUP),
         2 | 7..=9 | 12..=14 | 21 if !context.fs.is_writable() => refuse::refuse(&mut request, procedure, ROFS),
         2 => change::setattr(&mut request),
         7 => change::write(&mut request),

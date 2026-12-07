@@ -10,7 +10,7 @@ release() {
 }
 W=$PWD/target/scratch/dev-server
 port=${PORT:-20503}
-client=vers=3,tcp,port=$port,mountport=$port,locallocks,nfc,rsize=${RSIZE:-1048576},wsize=524288,readahead=${READAHEAD:-1},dsize=65536
+client=vers=3,tcp,port=$port,mountport=$port,locallocks,nfc,nordirplus,rsize=${RSIZE:-1048576},wsize=524288,readahead=${READAHEAD:-1},dsize=65536
 rm -rf $W; mkdir -p $W/mnt
 cp -c target/fixtures/blank-2g.img $W/vol.img
 MNTR_NFS_WARM=0 MNTR_NFS_TRACE=${TRACE:-1} MNTR_NFS_EXPORT=/s ${BIN:-./target/dev/release}/mntr-nfs serve $W/vol.img $port read-write 2> $W/server.log &

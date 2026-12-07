@@ -29,7 +29,7 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
         ["trash", "--list"] => lines(Ok(trash::list())),
         ["trash", "--empty"] => say(trash::empty()),
         ["trash", "--restore", name] => say(trash::restore(name)),
-        ["trash", ..] if words.len() > 1 => trashed(trash::trash(&arguments[1..])),
+        ["trash", ..] if words.len() > 1 => trashed(&config, trash::trash(&arguments[1..])),
         ["dot-clean", folder] => dot_clean(&config, folder, false),
         ["dot-clean", "--recursive", folder] | ["dot-clean", folder, "--recursive"] => dot_clean(&config, folder, true),
         ["access"] => say(guide::report(&config)),
@@ -64,8 +64,9 @@ fn say(outcome: Result<String, String>) -> Result<(), String> {
     Ok(())
 }
 
-fn trashed(outcome: Result<Vec<String>, String>) -> Result<(), String> {
+fn trashed(config: &Config, outcome: Result<Vec<String>, String>) -> Result<(), String> {
     if let Err(problem) = &outcome
+        && config.desktop
         && !std::io::IsTerminal::is_terminal(&std::io::stderr())
     {
         let quoted = problem.replace('\\', "\\\\").replace('"', "\\\"");

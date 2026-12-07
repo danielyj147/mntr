@@ -18,7 +18,7 @@ use ntfs::disk::{Access, FileDevice};
 use crate::disks;
 use crate::mounting;
 
-const NFS_OPTIONS: &str = "vers=3,tcp,locallocks,nfc,rsize=262144,wsize=524288,readahead=5,dsize=65536";
+const NFS_OPTIONS: &str = "vers=3,tcp,locallocks,nfc,nordirplus,rsize=262144,wsize=524288,readahead=5,dsize=65536";
 
 type Serving = (Arc<Server>, JoinHandle<io::Result<()>>, u16);
 
@@ -31,16 +31,25 @@ pub struct Record {
     pub token: String,
     pub mount_point: PathBuf,
     pub writable: bool,
+    pub options: String,
 }
 
 impl Record {
     fn line(&self) -> String {
-        format!("{}\t{:016x}\t{}\t{:016x}\t{}\t{}\t{}\n", self.id, self.serial, self.port, self.secret, self.token, self.mount_point.display(), self.writable)
+        format!("{}\t{:016x}\t{}\t{:016x}\t{}\t{}\t{}\t{}\n", self.id, self.serial, self.port, self.secret, self.token, self.mount_point.display(), self.writable, self.options)
+    }
+
+    pub fn mounted_with_current_options(&self) -> bool {
+        self.options == NFS_OPTIONS
     }
 
     fn parse(line: &str) -> Option<Self> {
         let fields: Vec<&str> = line.split('\t').collect();
-        let [id, serial, port, secret, token, mount_point, writable] = fields.as_slice() else { return None };
+        let (fields, options) = match fields.as_slice() {
+            [first @ .., options] if first.len() == 7 => (first, options.to_string()),
+            all => (all, String::new()),
+        };
+        let [id, serial, port, secret, token, mount_point, writable] = fields else { return None };
         Some(Self {
             id: id.to_string(),
             serial: u64::from_str_radix(serial, 16).ok()?,
@@ -49,6 +58,7 @@ impl Record {
             token: token.to_string(),
             mount_point: PathBuf::from(mount_point),
             writable: *writable == "true",
+            options,
         })
     }
 }
@@ -188,7 +198,7 @@ impl Exports {
             let _ = shut_down(id, server, thread, None);
             return Err(problem);
         }
-        let record = Record { id: id.to_string(), serial, port, secret, token, mount_point: point.clone(), writable };
+        let record = Record { id: id.to_string(), serial, port, secret, token, mount_point: point.clone(), writable, options: NFS_OPTIONS.to_string() };
         let warming = mntr_nfs::warming::start(&server, move |outcome| note(mntr_nfs::warming::describe(&outcome)));
         locked(&self.live).insert(id.to_string(), Live { record, server, thread, stopping: Arc::new(AtomicBool::new(false)), warming });
         self.persist();
@@ -326,7 +336,18 @@ mod tests {
             token: "/mntr-00112233aabbccdd".into(),
             mount_point: "/Volumes/Archive 1".into(),
             writable: true,
+            options: NFS_OPTIONS.into(),
         };
-        assert_eq!(Record::parse(record.line().trim_end()), Some(record));
+        assert_eq!(Record::parse(record.line().trim_end()), Some(record.clone()));
+        assert!(record.mounted_with_current_options());
+    }
+
+    #[test]
+    fn records_from_before_mount_options_were_kept_are_marked_as_old() {
+        let line = "disk4s2\t123456789abcdef0\t52811\t0fedcba987654321\t/mntr-00112233aabbccdd\t/Volumes/Archive 1\ttrue";
+        let record = Record::parse(line).unwrap();
+        assert_eq!(record.mount_point, PathBuf::from("/Volumes/Archive 1"));
+        assert!(record.writable);
+        assert!(!record.mounted_with_current_options());
     }
 }

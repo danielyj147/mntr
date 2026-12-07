@@ -10,7 +10,7 @@ cp -c target/fixtures/blank-2g.img $W/vol.img 2>/dev/null || cp -c target/fixtur
 MNTR_NFS_SLOW_DEVICE_MS=$delay MNTR_NFS_TRACE=1 MNTR_NFS_EXPORT=/g ./target/dev/release/mntr-nfs serve $W/vol.img 20499 read-write 2> $W/server.log &
 server=$!
 until grep -q serving $W/server.log 2>/dev/null; do perl -e 'select(undef,undef,undef,0.1)'; done
-mount_nfs -o vers=3,tcp,port=20499,mountport=20499,locallocks,nfc,rsize=1048576,wsize=1048576,readahead=128,dsize=65536$extra 127.0.0.1:/g $W/mnt
+mount_nfs -o vers=3,tcp,port=20499,mountport=20499,locallocks,nfc,nordirplus,rsize=1048576,wsize=1048576,readahead=128,dsize=65536$extra 127.0.0.1:/g $W/mnt
 t0=$(perl -MTime::HiRes=time -e 'printf "%.2f", time')
 cp target/scratch/bench/200m.bin $W/mnt/t.bin
 t1=$(perl -MTime::HiRes=time -e 'printf "%.2f", time')

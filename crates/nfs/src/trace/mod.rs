@@ -50,9 +50,9 @@ pub fn name(procedure: &str, name: &str) {
     }
 }
 
-pub fn duplicate(xid: u32, answered: bool) {
+pub fn duplicate(xid: u32) {
     if enabled() {
-        emit!("duplicate xid {xid:08x} {}", if answered { "answered from cache" } else { "dropped while running" });
+        emit!("duplicate xid {xid:08x} answered from cache");
     }
 }
 

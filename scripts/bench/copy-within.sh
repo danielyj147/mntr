@@ -3,7 +3,7 @@ set -u
 cd "${0:A:h}/../.."
 W=$PWD/target/scratch/copy-within
 port=${PORT:-20509}
-client=vers=3,tcp,port=$port,mountport=$port,locallocks,nfc,rsize=262144,wsize=524288,readahead=5,dsize=65536
+client=vers=3,tcp,port=$port,mountport=$port,locallocks,nfc,nordirplus,rsize=262144,wsize=524288,readahead=5,dsize=65536
 release() {
   local t=$SECONDS
   until umount $1 2>/dev/null; do

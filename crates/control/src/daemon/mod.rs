@@ -35,6 +35,7 @@ pub enum Job {
     Wake { done: Option<Sender<()>> },
     Released { id: String, trigger: &'static str },
     Resume,
+    Remount { id: String },
     Eject { id: String, reply: Reply },
     Shutdown { done: Sender<()> },
 }
@@ -55,6 +56,7 @@ pub struct Daemon {
     refused_at: Mutex<BTreeMap<String, Instant>>,
     mounting: Mutex<BTreeSet<String>>,
     flushable: Mutex<BTreeSet<String>>,
+    remounts_waiting: Mutex<BTreeSet<String>>,
     exports: Exports,
     jobs: Mutex<Sender<Job>>,
     access: Mutex<Access>,
@@ -78,6 +80,7 @@ impl Daemon {
             refused_at: Mutex::new(BTreeMap::new()),
             mounting: Mutex::new(BTreeSet::new()),
             flushable: Mutex::new(BTreeSet::new()),
+            remounts_waiting: Mutex::new(BTreeSet::new()),
             exports,
             jobs: Mutex::new(sender),
             access: Mutex::new(access::of_this_process()),
@@ -184,6 +187,7 @@ impl Daemon {
                 }
                 Job::Released { id, trigger } => self.release(&id, trigger),
                 Job::Resume => self.resume(),
+                Job::Remount { id } => self.remount_with_current_options(&id),
                 Job::Eject { id, reply } => {
                     let _ = reply.send(self.eject(&id));
                 }
@@ -467,16 +471,49 @@ impl Daemon {
             }
             let label = disks::facts_of(&id).map(|f| f.label).unwrap_or_default();
             let writable = record.writable;
+            let current_options = record.mounted_with_current_options();
             match self.exports.resume(record, owner::console_user(), self.released_hook(&id), self.note_hook(&id)) {
                 Ok(repaired) => {
                     let state = if writable { State::ReadWrite } else { State::ReadOnly };
                     self.log.write(&format!("{id} ({label}) resumed at {} after a daemon restart; {repaired} leftovers repaired", point.display()));
                     self.record(&id, &label, state, Some(point), String::new());
+                    if !current_options {
+                        self.log.write(&format!("{id} ({label}) was mounted by an earlier version of mntr; it will be mounted again with the current options once nothing is using it"));
+                    }
                 }
                 Err(problem) => {
                     let _ = std::process::Command::new("/sbin/umount").arg("-f").arg(&point).output();
                     mounting::remove_mount_point(&point);
                     self.log.write(&format!("{id} ({label}) could not be resumed ({problem}); its stale mount at {} was removed", point.display()));
+                }
+            }
+        }
+    }
+
+    fn outdated_mounts(&self) -> Vec<String> {
+        let records = self.exports.records().into_iter();
+        records.filter(|r| !r.mounted_with_current_options() && exports::nfs_mount_at(&r.mount_point, &r.token)).map(|r| r.id).collect()
+    }
+
+    fn remount_with_current_options(&self, id: &str) {
+        if !self.outdated_mounts().iter().any(|outdated| outdated == id) {
+            locked(&self.remounts_waiting).remove(id);
+            return;
+        }
+        let label = locked(&self.volumes).get(id).map(|v| v.label.clone()).unwrap_or_default();
+        match self.exports.stop(id, false) {
+            Ok(()) => {
+                locked(&self.remounts_waiting).remove(id);
+                locked(&self.volumes).remove(id);
+                self.log.write(&format!("{id} ({label}) unmounted from its earlier mount; mounting it again with the current options"));
+                if let Err(problem) = self.take(id, false) {
+                    self.log.write(&format!("{id} ({label}) could not be mounted again: {problem}"));
+                    self.tell(&label, &format!("could not be mounted again after updating mntr: {problem}"));
+                }
+            }
+            Err(busy) => {
+                if locked(&self.remounts_waiting).insert(id.to_string()) {
+                    self.log.write(&format!("{id} ({label}) is in use ({busy}); retrying the remount every {} s", EXPORT_WATCH.as_secs()));
                 }
             }
         }
@@ -488,6 +525,9 @@ impl Daemon {
         loop {
             std::thread::sleep(EXPORT_WATCH);
             self.report_flush_failures(&mut failing);
+            for id in self.outdated_mounts() {
+                self.submit(Job::Remount { id });
+            }
             let records = self.exports.records();
             missing_since.retain(|id, _| records.iter().any(|r| &r.id == id));
             for record in records {

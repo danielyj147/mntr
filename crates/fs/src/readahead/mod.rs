@@ -204,6 +204,7 @@ impl Readahead {
     }
 
     fn shut(&self) {
+        let _streams = self.streams();
         self.stop.store(true, Ordering::SeqCst);
         self.changed.notify_all();
     }
@@ -243,5 +244,40 @@ impl Prefetcher {
     pub fn stop(self) {
         self.shared.readahead.shut();
         let _ = self.thread.join();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stopping_never_loses_the_wake_up() {
+        for round in 0..100_000u32 {
+            let readahead = Arc::new(Readahead::default());
+            let poking = Arc::new(AtomicBool::new(true));
+            let fetcher = {
+                let readahead = readahead.clone();
+                thread::spawn(move || readahead.next_fetch())
+            };
+            let poker = {
+                let (readahead, poking) = (readahead.clone(), poking.clone());
+                thread::spawn(move || {
+                    while poking.load(Ordering::SeqCst) {
+                        readahead.changed.notify_all();
+                    }
+                })
+            };
+            thread::sleep(Duration::from_micros(u64::from(round % 20)));
+            poking.store(false, Ordering::SeqCst);
+            poker.join().unwrap();
+            readahead.shut();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !fetcher.is_finished() {
+                assert!(Instant::now() < deadline, "round {round}: the prefetcher slept through the stop");
+                thread::yield_now();
+            }
+            assert!(fetcher.join().unwrap().is_none());
+        }
     }
 }

@@ -1,5 +1,6 @@
 #!/bin/zsh
 set -u
+export MNTR_DESKTOP=0
 cd "${0:A:h}/../.."
 W=$PWD/target/scratch/daemon-xattrs
 BIN=$PWD/target/dev/release
@@ -42,10 +43,11 @@ check "resource fork visible after a listing" 'cmp -s $W/fork.bin "$D/fork.txt/.
 check "folder colour visible after a listing" 'xattr -px com.apple.FinderInfo "$D/folder with colour" 2>/dev/null | tr -d " \n" | grep -q "^0000000000000000000E"'
 /bin/ls -l "${plain:h}" >/dev/null
 check "a file without attributes stays without them, with no '._' entry" '[ -z "$(xattr "$plain")" ] && ! /bin/ls -a "${plain:h}" | grep -qxF "._${plain:t}"'
+check "an attribute can be added after a listing to a file that has none" 'xattr -w com.example.colour amber "$plain" && [ "$(xattr -p com.example.colour "$plain" 2>&1)" = amber ] && xattr -d com.example.colour "$plain" && [ -z "$(xattr "$plain" | grep -v "^com.apple.provenance$")" ]'
 listed=$(/bin/ls -a "$D" | grep '^\._' | tr '\n' ' ')
-sizes_agree=1; for f in "$D"/._*(N); do [ "$(stat -f %z "$f")" = "$(wc -c < "$f" | tr -d ' ')" ] || sizes_agree=0; done
-check "every listed '._' entry's size equals the bytes macOS reads" '[ $sizes_agree = 1 ]'
-check "listing shows exactly the '._' entries macOS needs" '[ "$listed" = "._finder.txt ._folder with colour ._fork.txt ._tagged.txt " ]'
+sizes_agree=1; for f in tagged.txt finder.txt fork.txt "folder with colour"; do [ "$(stat -f %z "$D/._$f")" = "$(wc -c < "$D/._$f" | tr -d ' ')" ] || sizes_agree=0; done
+check "each '._' entry's size equals the bytes macOS reads" '[ $sizes_agree = 1 ]'
+check "listings show no '._' entries for attributes kept in NTFS streams" '[ -z "$listed" ]'
 xattr -d com.example.colour "$D/tagged.txt"
 remount
 /bin/ls -l "$D" >/dev/null
@@ -54,8 +56,9 @@ xattr -c "$D/tagged.txt"
 remount
 /bin/ls -l "$D" >/dev/null
 print x > $W/cleared.txt; xattr -w com.example.colour red $W/cleared.txt; xattr -c $W/cleared.txt
-check "clearing every attribute leaves what APFS leaves" '[ "$(xattr "$D/tagged.txt" | tr "\n" " ")" = "$(xattr $W/cleared.txt | tr "\n" " ")" ]'
-check "provenance of a new file survives a listing" 'print x > "$D/new.txt"; remount; /bin/ls -l "$D" >/dev/null; [ "$(xattr "$D/new.txt" | tr "\n" " ")" = "$(xattr $W/fork.bin | tr "\n" " ")" ]'
+check "clearing every attribute leaves no user attribute and no '._' entry" '[ -z "$(xattr "$D/tagged.txt" | grep -v "^com.apple.provenance$")" ] && ! /bin/ls -a "$D" | grep -qxF ._tagged.txt'
+check "a new file gets no '._' entry" 'print x > "$D/new.txt"; remount; /bin/ls -l "$D" >/dev/null; [ -n "$(xattr $W/fork.bin)" ] && ! /bin/ls -a "$D" | grep -qxF ._new.txt'
+check "an attribute added to it after a listing survives a remount" 'xattr -w com.example.colour teal "$D/new.txt" && remount && /bin/ls -l "$D" >/dev/null && [ "$(xattr -p com.example.colour "$D/new.txt" 2>&1)" = teal ]'
 print "keep me" > "$D/trash me.txt"; xattr -w com.example.colour green "$D/trash me.txt"
 print "pair" > "$D/pair.txt"; xattr -w com.example.colour red "$D/pair.txt"
 remount
@@ -67,7 +70,7 @@ restored=$($BIN/mntr trash --restore "trash me.txt" 2>&1)
 check "restore brings the attributes back" '[ "$(xattr -p com.example.colour "$D/trash me.txt" 2>&1)" = green ]'
 both=$($BIN/mntr trash "$D/pair.txt" "$D/._pair.txt" 2>&1); both_status=$?
 lone=$($BIN/mntr trash "$D/._finder.txt" 2>&1); lone_status=$?
-check "a listed '._' entry alone is refused, the file keeps its attributes" '[ $lone_status != 0 ] && print -r -- "$lone" | grep -q "not a separate file" && xattr -px com.apple.FinderInfo "$D/finder.txt" | tr -d " \n" | grep -q "^0000000000000000000C"'
+check "a synthesized '._' entry alone is refused, the file keeps its attributes" '[ $lone_status != 0 ] && print -r -- "$lone" | grep -q "not a separate file" && xattr -px com.apple.FinderInfo "$D/finder.txt" | tr -d " \n" | grep -q "^0000000000000000000C"'
 check "trashing a file together with its '._' entry succeeds" '[ $both_status = 0 ] && [ "$(xattr -p com.example.colour "$uid_trash/pair.txt" 2>&1)" = red ] && [ ! -e "$D/pair.txt" ]'
 P="/Volumes/POP/dot clean test"
 real() { [ -e "$1" ] && [ $(stat -f %i "$1") -lt 4611686018427387904 ]; }
@@ -80,7 +83,7 @@ print "pair two" > "$D/pair two.txt"; xattr -w com.example.colour blue "$D/pair 
 remount
 /bin/ls -la "$D" >/dev/null
 $BIN/mntr trash "$D/._pair two.txt" "$D/pair two.txt" >/dev/null 2>&1; listed_first=$?
-check "a listed '._' entry named before its file is skipped, the file keeps its attributes" '[ $listed_first = 0 ] && [ "$(xattr -p com.example.colour "$uid_trash/pair two.txt" 2>&1)" = blue ]'
+check "a synthesized '._' entry named before its file is skipped, the file keeps its attributes" '[ $listed_first = 0 ] && [ "$(xattr -p com.example.colour "$uid_trash/pair two.txt" 2>&1)" = blue ]'
 xattr -w com.example.colour purple "$P/full record.txt" 2>/dev/null; full_status=$?
 check "an attribute on a file whose NTFS record is full is accepted" '[ $full_status = 0 ]'
 remount
@@ -90,6 +93,14 @@ xattr -d com.example.colour "$P/full record.txt"
 remount
 /bin/ls -la "$P" >/dev/null
 check "removing it later works too" '! xattr "$P/full record.txt" | grep -q com.example.colour && xattr "$P/full record.txt" | grep -qx f00'
+G="$D/grown.txt"; print grown > "$G"
+for n in 1000 3000 9000 70000; do xattr -w com.example.n$n "$(head -c $n /dev/zero | tr '\0' q)" "$G"; done
+grown_sizes() { for n in 1000 3000 9000 70000; do xattr -p com.example.n$n "$G" 2>/dev/null | tr -d '\n' | wc -c | tr -d ' '; done | tr '\n' ' '; }
+check "attributes that grow the '._' file past 4 KiB all read back" '[ "$(grown_sizes)" = "1000 3000 9000 70000 " ]'
+xattr -d com.example.n3000 "$G"; xattr -w com.example.late "$(head -c 5000 /dev/zero | tr '\0' z)" "$G"
+remount
+/bin/ls -la "$D" >/dev/null
+check "they survive a remount, with a deletion and a later addition" '[ "$(xattr -p com.example.late "$G" | wc -c | tr -d " ")" = 5001 ] && ! xattr "$G" | grep -q n3000 && [ "$(xattr -p com.example.n70000 "$G" | wc -c | tr -d " ")" = 70001 ]'
 M="/Volumes/POP/many tagged"
 mkdir -p "$M"
 python3 -I - "$M" <<'PY'
@@ -104,7 +115,7 @@ for i in range(3000):
 PY
 remount
 all=$(/bin/ls -a "$M")
-check "3000-file folder lists every file and '._' entry exactly once" '[ $(print -r -- "$all" | grep -vc "^\.") -eq 3000 ] && [ $(print -r -- "$all" | grep -c "^\._") -eq 3000 ] && [ -z "$(print -r -- "$all" | sort | uniq -d)" ]'
+check "3000-file folder lists every file once and no '._' entries" '[ $(print -r -- "$all" | grep -vc "^\.") -eq 3000 ] && [ $(print -r -- "$all" | grep -c "^\._") -eq 0 ] && [ -z "$(print -r -- "$all" | sort | uniq -d)" ]'
 check "every file in the big folder shows its attributes" '[ $(cd "$M" && for f in clip*; do xattr "$f" | grep -c com.example.colour; done | grep -c 1) -eq 2000 ]'
 env ${ENVS[@]} $BIN/mntr eject POP >/dev/null
 sudo -n pkill -TERM -f "^$BIN/mntr-daemon"; perl -e 'select(undef,undef,undef,1)'

@@ -35,6 +35,9 @@ impl Stream {
     }
 
     pub fn read_all(&self, disk: &Disk, cluster_size: u32) -> Result<Vec<u8>> {
+        if self.size() > disk.size() {
+            return corrupt(format!("stream of {} bytes on a device of {} bytes", self.size(), disk.size()));
+        }
         let mut buf = vec![0u8; self.size() as usize];
         let read = self.read(disk, cluster_size, 0, &mut buf)?;
         buf.truncate(read);

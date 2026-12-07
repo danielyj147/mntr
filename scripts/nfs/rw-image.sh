@@ -14,7 +14,7 @@ cp -c $fixture $W/vol.img
 MNTR_NFS_TRACE=1 $N serve $W/vol.img $PORT read-write 2> $W/server.log &
 server=$!
 until grep -q "serving" $W/server.log 2>/dev/null; do perl -e 'select(undef,undef,undef,0.1)'; done
-mount_nfs -o vers=3,tcp,port=$PORT,mountport=$PORT,locallocks,nfc,rsize=1048576,wsize=1048576,readahead=128,dsize=65536 127.0.0.1:/ $W/mnt || { print "mount failed"; kill $server; exit 1; }
+mount_nfs -o vers=3,tcp,port=$PORT,mountport=$PORT,locallocks,nfc,nordirplus,rsize=1048576,wsize=1048576,readahead=128,dsize=65536 127.0.0.1:/ $W/mnt || { print "mount failed"; kill $server; exit 1; }
 M=$W/mnt/mntr-nfs-test
 mkdir $M
 head -c $((200 << 20)) /dev/urandom > $W/big.src
@@ -59,7 +59,7 @@ umount $W/mnt; kill -TERM $server; wait $server
 MNTR_NFS_TRACE=1 $N serve $W/vol.img $PORT read-write 2>> $W/server.log &
 server=$!
 until [ $(grep -c "serving" $W/server.log) -ge 2 ]; do perl -e 'select(undef,undef,undef,0.1)'; done
-mount_nfs -o vers=3,tcp,port=$PORT,mountport=$PORT,locallocks,nfc,rsize=1048576,wsize=1048576,readahead=128,dsize=65536 127.0.0.1:/ $W/mnt
+mount_nfs -o vers=3,tcp,port=$PORT,mountport=$PORT,locallocks,nfc,nordirplus,rsize=1048576,wsize=1048576,readahead=128,dsize=65536 127.0.0.1:/ $W/mnt
 check "extended attributes survive a server restart" '[ "$(xattr_state $M/casetest)" = "$expected_xattrs" ]'
 xattr -d com.example.test $M/casetest
 check "remove one extended attribute" '! xattr -p com.example.test $M/casetest 2>/dev/null && [ -n "$(xattr -p com.apple.metadata:_kMDItemUserTags $M/casetest)" ]'
